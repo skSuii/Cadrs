@@ -9,6 +9,13 @@ readme = "README.md"
 repository = "https://github.com/sksuii/cadrs"
 keywords = ["cad", "2d", "geometry", "dxf", "svg"]
 categories = ["graphics", "science::geometry", "command-line-utilities"]
+# Generated drawings and large showcase renders stay on GitHub; keep the published crate small.
+exclude = [
+    "examples/gallery/*.cad.json",
+    "examples/gallery/*.ops.json",
+    "docs/images/*",
+    ".github/*",
+]
 
 [lib]
 name = "cadrs"
