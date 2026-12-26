@@ -8,7 +8,7 @@ license = "MIT"
 readme = "README.md"
 repository = "https://github.com/sksuii/cadrs"
 keywords = ["cad", "2d", "geometry", "dxf", "svg"]
-categories = ["graphics", "science::geometry", "command-line-utilities"]
+categories = ["graphics", "command-line-utilities"]
 # Generated drawings and large showcase renders stay on GitHub; keep the published crate small.
 exclude = [
     "examples/gallery/*.cad.json",
