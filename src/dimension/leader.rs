@@ -4,11 +4,10 @@
 //! `LeaderAssociation` 记录引线与被标注对象的对应关系，供对象变化时更新箭头位置。
 //! 引线经 `to_entity` 或 `From` 转成 `Entity`（Dimension 类型，线型固定为 Linear、测量值 0）后进入统一的渲染与导出链路。
 //! 坐标为世界坐标；样式中的角度字段沿用 CAD 习惯以度为单位（`LeaderStyle::default` 取 0 与 90）。
-use crate::geometry::{Point, Vector2, Line, Arc, Polyline};
+use crate::geometry::Point;
 use crate::data_structure::{Entity, EntityType, EntityGeometry, TextStyle};
 use crate::geometric_tolerance::GeometricTolerance;
 use serde::{Serialize, Deserialize};
-use std::fmt;
 
 /// 单条引线：从 `start_point` 指向被标注对象，另一端用落地段挂接注释。
 /// 用 `new` 创建后再按需调用 `set_landing` / `set_annotation` / `flip_dogleg` 等就地修改的方法完善。
@@ -183,7 +182,7 @@ pub struct Annotation {
     /// 注释相对 `position` 的挂接点。
     pub attachment_point: AnnotationAttachment,
     /// 文字方向（从左到右 / 从右到左）。
-    pub text_direction: TextDirection,
+    pub text_direction: LeaderTextDirection,
     /// 注释所在直线的旋转角，按度给出。
     pub line_rotation: f64,
     /// 折弯位置，世界坐标。
@@ -228,7 +227,7 @@ pub enum AnnotationContent {
 
 /// 注释文字方向。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub enum TextDirection {
+pub enum LeaderTextDirection {
     /// 从左向右排布。
     LeftToRight,
     /// 从右向左排布，用于翻转或镜像的标注。
@@ -310,12 +309,9 @@ impl Leader {
     /// 注意：本实现不保存折线路径，仅在内容为 `LeaderContent::Text` 时向文字末尾追加一行 `-> (x, y)`（坐标保留一位小数）；
     /// 内容为块、公差或空时该调用不做任何改动。
     pub fn add_segment(&mut self, point: Point) {
-        match &mut self.content {
-            LeaderContent::Text(text_content) => {
-                text_content.text.push('\n');
-                text_content.text.push_str(&format!("-> ({:.1}, {:.1})", point.x, point.y));
-            }
-            _ => {}
+        if let LeaderContent::Text(text_content) = &mut self.content {
+            text_content.text.push('\n');
+            text_content.text.push_str(&format!("-> ({:.1}, {:.1})", point.x, point.y));
         }
     }
     

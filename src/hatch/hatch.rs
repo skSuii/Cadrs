@@ -115,11 +115,10 @@ impl Hatch {
 
         if inside {
             for boundary in &self.boundaries {
-                if boundary.path_type == BoundaryPathType::Hole {
-                    if boundary.is_point_inside(point) {
+                if boundary.path_type == BoundaryPathType::Hole
+                    && boundary.is_point_inside(point) {
                         return false;
                     }
-                }
             }
         }
 
@@ -212,7 +211,7 @@ impl HatchPattern {
 
         for hatch_line in &self.lines {
             let step = hatch_line.spacing * self.scale;
-            let rotated_angle = self.angle + hatch_line.angle;
+            let _rotated_angle = self.angle + hatch_line.angle;
 
                 let num_lines = ((bounding_box.width() + bounding_box.height()) / step) as usize + 2;
 
@@ -237,7 +236,7 @@ impl HatchPattern {
         if self.double {
             for hatch_line in &self.lines {
                 let step = hatch_line.spacing * self.scale;
-                let rotated_angle = self.angle + hatch_line.angle + PI / 2.0;
+                let _rotated_angle = self.angle + hatch_line.angle + PI / 2.0;
 
                 let num_lines = ((bounding_box.width() + bounding_box.height()) / step) as usize + 2;
 
@@ -534,7 +533,7 @@ impl BoundaryPath {
                         (lines[i-1].end.x, lines[i-1].end.y)
                     };
                     let (x2, y2) = (lines[i].end.x, lines[i].end.y);
-                    area += (x1 * y2 - x2 * y1);
+                    area += x1 * y2 - x2 * y1;
                 }
                 area.abs() / 2.0
             }

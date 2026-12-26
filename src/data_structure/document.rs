@@ -261,6 +261,18 @@ impl Document {
         self.blocks.get(block_id)
     }
 
+    /// 全部块定义的可变视图（用于重命名、替换同名块等）。
+    #[inline]
+    pub fn blocks_mut(&mut self) -> &mut HashMap<ObjectId, Block> {
+        &mut self.blocks
+    }
+
+    /// 删除一个块定义，返回是否确实删除了块（不存在时为 `false`）。
+    #[inline]
+    pub fn remove_block(&mut self, block_id: &ObjectId) -> bool {
+        self.blocks.remove(block_id).is_some()
+    }
+
     /// 文档中的块定义总数，不含块参照。
     #[inline]
     pub fn block_count(&self) -> usize {

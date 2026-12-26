@@ -4,7 +4,9 @@ use std::time::SystemTime;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum OleObjectType {
+    #[default]
     Embed,
     Link,
     Olev1,
@@ -13,11 +15,6 @@ pub enum OleObjectType {
     Package,
 }
 
-impl Default for OleObjectType {
-    fn default() -> Self {
-        OleObjectType::Embed
-    }
-}
 
 impl OleObjectType {
     pub fn name(&self) -> &str {
@@ -44,7 +41,9 @@ impl OleObjectType {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum OleObjectState {
+    #[default]
     Closed,
     Open,
     Linked,
@@ -52,11 +51,6 @@ pub enum OleObjectState {
     Broken,
 }
 
-impl Default for OleObjectState {
-    fn default() -> Self {
-        OleObjectState::Closed
-    }
-}
 
 impl OleObjectState {
     pub fn name(&self) -> &str {
@@ -250,7 +244,9 @@ impl fmt::Display for OleObject {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum BorderStyle {
+    #[default]
     None,
     Thin,
     Medium,
@@ -258,11 +254,6 @@ pub enum BorderStyle {
     Custom(i32),
 }
 
-impl Default for BorderStyle {
-    fn default() -> Self {
-        BorderStyle::None
-    }
-}
 
 impl BorderStyle {
     pub fn name(&self) -> &str {
@@ -319,6 +310,7 @@ impl OleApplication {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct OleManager {
     objects: Vec<OleObject>,
     applications: Vec<OleApplication>,
@@ -419,11 +411,10 @@ impl OleManager {
     pub fn update_all_links(&mut self) -> usize {
         let mut updated = 0;
         for object in &mut self.objects {
-            if object.object_type == OleObjectType::Link {
-                if object.update_link() {
+            if object.object_type == OleObjectType::Link
+                && object.update_link() {
                     updated += 1;
                 }
-            }
         }
         self.last_update_check = SystemTime::now();
         updated
@@ -591,7 +582,10 @@ mod tests {
     #[test]
     fn test_ole_manager_embed_file() {
         let mut manager = OleManager::new();
-        let result = manager.embed_file("test.xlsx", Point::new(0.0, 0.0, 0.0));
+        let path = std::env::temp_dir().join(format!("cadrs_ole_embed_{}.xlsx", std::process::id()));
+        std::fs::write(&path, b"dummy").unwrap();
+        let result = manager.embed_file(path.to_str().unwrap(), Point::new(0.0, 0.0, 0.0));
+        let _ = std::fs::remove_file(&path);
 
         assert!(result.is_ok());
         assert_eq!(manager.object_count(), 1);
@@ -600,7 +594,10 @@ mod tests {
     #[test]
     fn test_ole_manager_link_file() {
         let mut manager = OleManager::new();
-        let result = manager.link_file("test.xlsx", Point::new(0.0, 0.0, 0.0));
+        let path = std::env::temp_dir().join(format!("cadrs_ole_link_{}.xlsx", std::process::id()));
+        std::fs::write(&path, b"dummy").unwrap();
+        let result = manager.link_file(path.to_str().unwrap(), Point::new(0.0, 0.0, 0.0));
+        let _ = std::fs::remove_file(&path);
 
         assert!(result.is_ok());
         let object = result.unwrap();

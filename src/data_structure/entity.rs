@@ -9,7 +9,6 @@ use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline, BSpline, NURB
 use crate::data_structure::ObjectId;
 use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
-use std::any::Any;
 
 /// 实体的几何类别标记，用于在不展开 [`EntityGeometry`] 的情况下做快速分类与分发。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -65,8 +64,10 @@ pub struct Entity {
 
 /// 实体的显示与编辑状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum Visibility {
     /// 正常显示且可编辑。
+    #[default]
     Visible,
     /// 不显示，但仍可被选择与编辑。
     Hidden,
@@ -324,11 +325,6 @@ pub enum EdgeType {
     Ellipse,
 }
 
-impl Default for Visibility {
-    fn default() -> Self {
-        Visibility::Visible
-    }
-}
 
 impl Default for Transform {
     fn default() -> Self {

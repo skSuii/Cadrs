@@ -128,7 +128,7 @@ mod tests {
     fn test_importer_registry_formats() {
         let registry = ImporterRegistry::new();
         let formats = registry.supported_formats();
-        assert!(formats.len() > 0);
+        assert!(!formats.is_empty());
     }
 
     #[test]

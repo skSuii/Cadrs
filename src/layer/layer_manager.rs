@@ -853,12 +853,18 @@ impl LayerStateManager {
     }
 }
 
+impl Default for LayerStateManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 fn wildcard_match(pattern: &str, text: &str, case_sensitive: bool) -> bool {
     let text = if case_sensitive { text.to_string() } else { text.to_lowercase() };
     let pattern = if case_sensitive { pattern.to_string() } else { pattern.to_lowercase() };
     
-    let mut pattern_chars = pattern.chars().collect::<Vec<_>>();
-    let mut text_chars = text.chars().collect::<Vec<_>>();
+    let pattern_chars = pattern.chars().collect::<Vec<_>>();
+    let text_chars = text.chars().collect::<Vec<_>>();
     
     let mut dp = vec![vec![false; text_chars.len() + 1]; pattern_chars.len() + 1];
     dp[0][0] = true;

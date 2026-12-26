@@ -142,8 +142,10 @@ pub enum DatumModifier {
 
 /// 材料条件（MMC / LMC / RFS）。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum MaterialCondition {
     /// 未指定。
+    #[default]
     None,
     /// 最大实体要求。
     MaximumMaterialCondition,
@@ -153,11 +155,6 @@ pub enum MaterialCondition {
     RegardlessOfFeatureSize,
 }
 
-impl Default for MaterialCondition {
-    fn default() -> Self {
-        MaterialCondition::None
-    }
-}
 
 /// 公差值修饰符号。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

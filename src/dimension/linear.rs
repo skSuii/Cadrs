@@ -2,19 +2,20 @@
 //!
 //! 本模块包含三部分：样式 [`DimensionStyle`]（箭头、尺寸线与尺寸界线偏移、文字排版、
 //! 单位格式与公差显示）、几何 [`DimensionGeometry`]（定义点、测量值、显示文字）与
-//! 具体标注 [`LinearDimension`]、[`AlignedDimension`]、[`AngularDimension`]、
-//! [`RadialDimension`]、[`OrdinateDimension`]。
+//! 线性 / 对齐标注 [`LinearDimension`]、[`AlignedDimension`]。
 //!
 //! 与其他模块的关系：各标注均以 [`crate::geometry`] 的图元描述形状、以 [`crate::data_structure`]
 //! 的 [`Entity`] 承载结果，经 `From` 实现转换为 [`EntityType::Dimension`] 实体后交给
-//! Tessellation 与各导出模块；`angular`、`radial`、`ordinate` 等模块复用此处的样式与几何结构。
+//! Tessellation 与各导出模块；`angular`、`radial`、`ordinate` 等模块复用此处的样式与几何结构，
+//! 并分别定义各自的角度、半径、坐标标注类型（[`super::angular::AngularDimension`]、
+//! [`super::radial::RadialDimension`]、[`super::ordinate::OrdinateDimension`]）。
 //!
 //! 所有坐标与长度均为世界坐标下的图形单位，角度一律为弧度。
 
-use crate::geometry::{Point, Vector2, Line, Arc, Circle};
-use crate::data_structure::{Entity, EntityType, EntityGeometry, ObjectId, Transform, Visibility, TextStyle};
+use crate::geometry::{Point, Vector2, Line};
+use crate::data_structure::{Entity, EntityType, EntityGeometry, ObjectId};
+use super::radial::CenterMark;
 use serde::{Serialize, Deserialize};
-use std::fmt;
 
 /// 标注的测量类型，决定 [`DimensionGeometry::calculate_measurement`] 如何由定义点推导测量值。
 ///
@@ -304,8 +305,8 @@ impl DimensionGeometry {
                     self.actual_measurement = self.measurement;
                 }
             }
-            DimensionType::Radial | DimensionType::Diameter => {
-                if self.definition_points.len() >= 2 {
+            DimensionType::Radial | DimensionType::Diameter
+                if self.definition_points.len() >= 2 => {
                     let center = self.definition_points[0];
                     let p = self.definition_points[1];
                     let radius = center.distance_to(&p);
@@ -316,7 +317,6 @@ impl DimensionGeometry {
                     }
                     self.actual_measurement = self.measurement;
                 }
-            }
             _ => {}
         }
         
@@ -438,7 +438,7 @@ impl LinearDimension {
     pub fn new(
         definition_line: Line,
         style: DimensionStyle,
-        location: Option<Point>,
+        _location: Option<Point>,
     ) -> Self {
         let mut geometry = DimensionGeometry::new(DimensionType::Linear, style.clone());
         geometry.definition_points = vec![definition_line.start, definition_line.end];
@@ -540,7 +540,7 @@ impl AlignedDimension {
         p1: Point,
         p2: Point,
         style: DimensionStyle,
-        location: Option<Point>,
+        _location: Option<Point>,
     ) -> Self {
         let mut geometry = DimensionGeometry::new(DimensionType::Aligned, style.clone());
         geometry.definition_points = vec![p1, p2];
@@ -613,257 +613,6 @@ impl AlignedDimension {
     }
 }
 
-/// 角度标注：由中心与两个端点定义，测量值为两条射线之间的夹角（弧度）。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AngularDimension {
-    /// 定义点（中心、起点、终点）、角度测量值与显示文字，测量类型为 [`DimensionType::Angular`]。
-    pub geometry: DimensionGeometry,
-    /// 标示角度的圆弧，半径取中心到两个定义点距离的较大者。
-    pub arc: Arc,
-    /// 自中心沿第一个定义点方向绘制的尺寸界线。
-    pub extension_line1: Line,
-    /// 自中心沿第二个定义点方向绘制的尺寸界线。
-    pub extension_line2: Line,
-    /// 文字位置：位于角平分线方向上，偏移量为圆弧半径加文字高与尺寸线间隙。
-    pub text_location: Point,
-}
-
-impl AngularDimension {
-    /// 依据角顶点与两条边上的点生成角度标注，并立即计算角度测量值与显示文字。
-    ///
-    /// - `center`：角的顶点。
-    /// - `p1`、`p2`：两条边上的点，与顶点的距离不要求相等，圆弧半径取二者中的较大者。
-    /// - `style`：标注样式，按值保存为副本。
-    /// - `location`：期望的文字位置；当前实现未使用该参数，文字位置由角平分线方向推导。
-    /// 测量值取两条射线的夹角并折算到 0 至 π 弧度，因此大于平角的角按补角记录。
-    pub fn new(
-        center: Point,
-        p1: Point,
-        p2: Point,
-        style: DimensionStyle,
-        location: Option<Point>,
-    ) -> Self {
-        let mut geometry = DimensionGeometry::new(DimensionType::Angular, style.clone());
-        geometry.definition_points = vec![center, p1, p2];
-        
-        let radius = center.distance_to(&p1).max(center.distance_to(&p2));
-        let v1 = (p1 - center).to_vector2();
-        let v2 = (p2 - center).to_vector2();
-        let angle1 = v1.angle();
-        let angle2 = v2.angle();
-        
-        let start_angle = angle1.min(angle2);
-        let end_angle = angle1.max(angle2);
-        let sweep = (end_angle - start_angle).abs();
-        
-        let arc = Arc::new(center, radius, start_angle, end_angle);
-        
-        let ext_length = style.extension_line_extension;
-        let ext1_start = center;
-        let ext1_end = Point::new(
-            center.x + v1.normalize().x * ext_length * 2.0,
-            center.y + v1.normalize().y * ext_length * 2.0,
-            0.0,
-        );
-        let extension_line1 = Line::new(ext1_start, ext1_end);
-        
-        let ext2_start = center;
-        let ext2_end = Point::new(
-            center.x + v2.normalize().x * ext_length * 2.0,
-            center.y + v2.normalize().y * ext_length * 2.0,
-            0.0,
-        );
-        let extension_line2 = Line::new(ext2_start, ext2_end);
-        
-        geometry.calculate_measurement();
-        
-        let mid_angle = (start_angle + end_angle) / 2.0;
-        let text_location = Point::new(
-            center.x + mid_angle.cos() * (radius + style.text_height + style.dimension_line_gap),
-            center.y + mid_angle.sin() * (radius + style.text_height + style.dimension_line_gap),
-            0.0,
-        );
-        
-        Self {
-            geometry,
-            arc,
-            extension_line1,
-            extension_line2,
-            text_location,
-        }
-    }
-}
-
-/// 半径或直径标注：由圆与圆周上的点生成。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RadialDimension {
-    /// 定义点（圆心、圆周点）、测量值与显示文字，测量类型为 [`DimensionType::Radial`] 或 `Diameter`。
-    pub geometry: DimensionGeometry,
-    /// 圆心处的中心标记，尺寸为箭头尺寸的两倍。
-    pub center_mark: CenterMark,
-    /// 尺寸线：自半径与圆的交点沿半径方向向外延伸一个文字高加间隙的距离。
-    pub dimension_line: Line,
-    /// 引线：连接传入的圆周点与尺寸线起点。
-    pub extension_line: Line,
-    /// 箭头尖端位置，位于圆周点内侧 `arrow_size` 处。
-    pub arrow: Point,
-}
-
-/// 中心标记：记录圆心位置、标记尺寸与绘制形式。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CenterMark {
-    /// 圆心位置（世界坐标）。
-    pub center: Point,
-    /// 标记的尺寸（图形单位），标注构造函数通常取箭头尺寸的两倍。
-    pub size: f64,
-    /// 标记的绘制形式，[`RadialDimension::new`] 固定使用 `Cross`。
-    pub mark_type: CenterMarkType,
-}
-
-/// 中心标记的绘制形式。
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub enum CenterMarkType {
-    /// 不绘制中心标记。
-    None,
-    /// 绘制中心点处的短十字标记。
-    Mark,
-    /// 绘制贯穿的中心十字线。
-    Cross,
-}
-
-impl RadialDimension {
-    /// 依据圆与圆周上的点生成半径或直径标注，并立即生成测量值与显示文字。
-    ///
-    /// - `circle`：被标注的圆，仅使用其圆心。
-    /// - `p`：圆周上的点，决定尺寸线方向；测量值取圆心到该点的距离。
-    /// - `style`：标注样式，按值保存为副本。
-    /// - `is_diameter`：为 `true` 时生成直径标注（测量值为半径的两倍），否则生成半径标注。
-    /// 生成的标注总带有 `Cross` 形式的中心标记，尺寸为 `arrow_size` 的两倍。
-    pub fn new(
-        circle: Circle,
-        p: Point,
-        style: DimensionStyle,
-        is_diameter: bool,
-    ) -> Self {
-        let dim_type = if is_diameter { DimensionType::Diameter } else { DimensionType::Radial };
-        let mut geometry = DimensionGeometry::new(dim_type, style.clone());
-        geometry.definition_points = vec![circle.center, p];
-        
-        let radius = circle.center.distance_to(&p);
-        if is_diameter {
-            geometry.measurement = radius * 2.0;
-        } else {
-            geometry.measurement = radius;
-        }
-        geometry.actual_measurement = geometry.measurement;
-        geometry.update_text();
-        
-        let center_mark_size = style.arrow_size * 2.0;
-        let center_mark = CenterMark {
-            center: circle.center,
-            size: center_mark_size,
-            mark_type: CenterMarkType::Cross,
-        };
-        
-        let direction = (p.to_vector2() - circle.center.to_vector2()).normalize();
-        let offset = style.arrow_size;
-        let arrow = Point::new(
-            p.x - direction.x * offset,
-            p.y - direction.y * offset,
-            0.0,
-        );
-        
-        let dim_line_start = Point::new(
-            circle.center.x + direction.x * radius,
-            circle.center.y + direction.y * radius,
-            0.0,
-        );
-        let dim_line_end = Point::new(
-            circle.center.x + direction.x * (radius + style.text_height + style.dimension_line_gap),
-            circle.center.y + direction.y * (radius + style.text_height + style.dimension_line_gap),
-            0.0,
-        );
-        let dimension_line = Line::new(dim_line_start, dim_line_end);
-        
-        let extension_line = Line::new(p, dim_line_start);
-        
-        Self {
-            geometry,
-            center_mark,
-            dimension_line,
-            extension_line,
-            arrow,
-        }
-    }
-}
-
-/// 坐标标注：以特征点的 X 或 Y 坐标作为测量值。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct OrdinateDimension {
-    /// 定义点（特征点、引线点）、坐标测量值与显示文字，测量类型为 [`DimensionType::Ordinate`]。
-    pub geometry: DimensionGeometry,
-    /// 被测特征点，其坐标即测量值。
-    pub feature_point: Point,
-    /// 引线端点，尺寸线由特征点连向该点。
-    pub leader_point: Point,
-    /// 从特征点到引线点的直线。
-    pub dimension_line: Line,
-    /// 测量 X 坐标还是 Y 坐标。
-    pub orientation: OrdinateOrientation,
-}
-
-/// 坐标标注的测量方向。
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub enum OrdinateOrientation {
-    /// 测量特征点的 X 坐标。
-    X,
-    /// 测量特征点的 Y 坐标。
-    Y,
-}
-
-impl OrdinateDimension {
-    /// 依据特征点、引线点与测量方向生成坐标标注，并立即生成测量值与显示文字。
-    ///
-    /// - `feature_point`：被测特征点，其 X 或 Y 坐标即测量值。
-    /// - `leader_point`：引线端点，仅用于构造尺寸线，不参与测量。
-    /// - `style`：标注样式，按值保存为副本。
-    /// - `orientation`：选择测量 X 坐标还是 Y 坐标。
-    /// 测量值不经 [`DimensionGeometry::calculate_measurement`]，直接由特征点坐标写入。
-    pub fn new(
-        feature_point: Point,
-        leader_point: Point,
-        style: DimensionStyle,
-        orientation: OrdinateOrientation,
-    ) -> Self {
-        let dim_type = match orientation {
-            OrdinateOrientation::X => DimensionType::Ordinate,
-            _ => DimensionType::Ordinate,
-        };
-        let mut geometry = DimensionGeometry::new(dim_type, style.clone());
-        geometry.definition_points = vec![feature_point, leader_point];
-        
-        match orientation {
-            OrdinateOrientation::X => {
-                geometry.measurement = feature_point.x;
-            }
-            OrdinateOrientation::Y => {
-                geometry.measurement = feature_point.y;
-            }
-        }
-        geometry.actual_measurement = geometry.measurement;
-        geometry.update_text();
-        
-        let dimension_line = Line::new(feature_point, leader_point);
-        
-        Self {
-            geometry,
-            feature_point,
-            leader_point,
-            dimension_line,
-            orientation,
-        }
-    }
-}
 
 /// 求标注文字的默认位置：优先取用户指定的 `user_text_location`，否则取第一个定义点。
 ///
@@ -878,7 +627,6 @@ impl OrdinateDimension {
 pub fn text_position_for(geometry: &DimensionGeometry) -> Point {
     geometry
         .user_text_location
-        .clone()
         .unwrap_or_else(|| {
             geometry
                 .definition_points
@@ -942,6 +690,7 @@ pub fn entity_geometry_from_dimension(
     }
 }
 
+
 impl From<LinearDimension> for Entity {
     fn from(dim: LinearDimension) -> Self {
         let center_marks = dim.center_mark.is_some();
@@ -961,61 +710,4 @@ impl From<AlignedDimension> for Entity {
             entity_geometry_from_dimension(&geometry, text_position_for(&geometry), 0.0, true, false),
         )
     }
-}
-
-impl From<AngularDimension> for Entity {
-    fn from(dim: AngularDimension) -> Self {
-        let text_location = dim.text_location;
-        let angle = {
-            let pts = &dim.geometry.definition_points;
-            if pts.len() >= 3 {
-                let center = pts[0];
-                (pts[1] - center).to_vector2().angle() - (pts[2] - center).to_vector2().angle()
-            } else {
-                0.0
-            }
-        };
-        let geometry = dim.geometry;
-        Entity::new(
-            EntityType::Dimension,
-            entity_geometry_from_dimension(&geometry, text_location, angle, true, false),
-        )
-    }
-}
-
-impl From<RadialDimension> for Entity {
-    fn from(dim: RadialDimension) -> Self {
-        let arrow = dim.arrow;
-        let geometry = dim.geometry;
-        Entity::new(
-            EntityType::Dimension,
-            entity_geometry_from_dimension(&geometry, arrow, 0.0, true, true),
-        )
-    }
-}
-
-impl From<OrdinateDimension> for Entity {
-    fn from(dim: OrdinateDimension) -> Self {
-        let leader_point = dim.leader_point;
-        let geometry = dim.geometry;
-        Entity::new(
-            EntityType::Dimension,
-            entity_geometry_from_dimension(&geometry, leader_point, 0.0, false, false),
-        )
-    }
-}
-
-/// 各类具体标注的枚举封装，便于统一存储、序列化与分发。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum DimensionGeometryData {
-    /// 线性标注。
-    Linear(LinearDimension),
-    /// 对齐标注。
-    Aligned(AlignedDimension),
-    /// 角度标注。
-    Angular(AngularDimension),
-    /// 半径或直径标注。
-    Radial(RadialDimension),
-    /// 坐标标注。
-    Ordinate(OrdinateDimension),
 }

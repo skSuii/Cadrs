@@ -13,14 +13,50 @@ use std::collections::HashMap;
 use crate::data_structure::{make_circle, make_line, make_polyline, Document, EntityGeometry};
 use crate::geometry::Point;
 use crate::io::{Error as ImportError, Importer};
-use crate::render::tessellation::{document_bbox, entity_fills, entity_polylines};
+use crate::render::tessellation::{document_bbox, entity_fill_rings_in, entity_hatch_patterns_in, entity_polylines_in};
 
 // ---------------- 导出 ----------------
+
+/// 实体是否参与导出：所属图层可见（不存在图层视为可见）。
+fn svg_entity_visible(doc: &Document, entity: &crate::data_structure::Entity) -> bool {
+    match doc.get_layer(&entity.layer_id) {
+        Some(layer) => layer.is_visible(),
+        None => true,
+    }
+}
+
+/// 实体的 SVG 描边样式：`(stroke 颜色, 线宽, dash 属性)`。
+/// 颜色规则与显示列表一致：实体属性 `color`（ACI 或 `#RRGGBB`）优先，其次图层颜色（默认白映射为黑），
+/// 线宽按图层线宽换算（0.25mm → 1）；实体属性 `linetype`（DASHED/HIDDEN/CENTER/DASHDOT/DOTTED）
+/// 决定虚线样式。
+fn svg_style(doc: &Document, entity: &crate::data_structure::Entity) -> (String, f64, String) {
+    use crate::render::frame::{is_light_bg, resolve_ink, resolve_width};
+    let layer = doc.get_layer(&entity.layer_id);
+    let ink = resolve_ink(entity, layer, true, is_light_bg(Some((255, 255, 255))));
+    let stroke = format!("#{:02X}{:02X}{:02X}", ink[0], ink[1], ink[2]);
+    let width = resolve_width(entity, layer) as f64;
+    let lt_entity = entity.properties.get("linetype").cloned();
+    let lt_layer = layer.and_then(|l| l.property("linetype").map(|s| s.to_string()));
+    let lt = lt_entity
+        .or(lt_layer)
+        .map(|s| s.to_ascii_uppercase())
+        .unwrap_or_default();
+    let dash = match lt.as_str() {
+        "DASHED" | "DASH" => " stroke-dasharray=\"6,3\"",
+        "HIDDEN" => " stroke-dasharray=\"3,3\"",
+        "CENTER" => " stroke-dasharray=\"12,3,2,3\"",
+        "DASHDOT" => " stroke-dasharray=\"8,3,2,3\"",
+        "DOTTED" | "DOT" => " stroke-dasharray=\"2,2\"",
+        _ => "",
+    };
+    (stroke, width, dash.to_string())
+}
 
 /// 把 文档 导出为 SVG 文本，世界坐标按 y 轴翻转后映射到页面坐标。
 ///
 /// 画布尺寸取 文档 中所有实体的外接矩形（`document_bbox`）四周各加 10 个世界单位的边距；
-/// 先绘制填充与实心 Hatch，再绘制黑色 1px 描边，标注与文字分解为折线笔画输出。
+/// 先绘制填充与实心 Hatch，再绘制 1px 描边，标注与文字分解为折线笔画输出。
+/// 描边颜色与线宽按图层样式生效（实体属性 `color` / `linetype` 可覆盖；隐藏与冻结图层跳过）。
 /// - `doc`：只读，导出过程不修改 文档。
 ///
 /// 返回完整的 `<svg>` 文本；当 文档 没有任何实体或无法求出外接矩形时返回错误
@@ -50,36 +86,55 @@ pub fn export(doc: &Document) -> Result<String, String> {
     svg += &format!(
         "  <rect x=\"0\" y=\"0\" width=\"{w:.3}\" height=\"{h:.3}\" fill=\"white\"/>\n"
     );
-    // 填充（Solid / 实心 Hatch）
+    // 填充（Solid / 实心 Hatch / 文字轮廓 / 标注箭头）：支持多环偶奇填充
     for entity in doc.entities().values() {
-        for (pts, color) in entity_fills(entity) {
-            if pts.len() < 3 {
+        if !svg_entity_visible(doc, entity) {
+            continue;
+        }
+        let (stroke, _, _) = svg_style(doc, entity);
+        for (rings, color_override) in entity_fill_rings_in(doc, entity) {
+            if rings.is_empty() || rings[0].len() < 3 {
                 continue;
             }
-            let pts_str: Vec<String> = pts
-                .iter()
-                .map(|p| format!("{:.3},{:.3}", sx(p.x), sy(p.y)))
-                .collect();
-            svg += &format!(
-                "  <polygon points=\"{}\" fill=\"#{:02X}{:02X}{:02X}\" stroke=\"none\"/>\n",
-                pts_str.join(" "),
-                color.0,
-                color.1,
-                color.2
-            );
+            let fill = match color_override {
+                Some((r, g, b)) => format!("#{r:02X}{g:02X}{b:02X}"),
+                None => stroke.clone(),
+            };
+            let ring_str = |ring: &Vec<Point>| -> String {
+                ring.iter().map(|p| format!("{:.3},{:.3}", sx(p.x), sy(p.y))).collect::<Vec<_>>().join(" ")
+            };
+            if rings.len() > 1 {
+                let mut d = String::new();
+                for ring in &rings {
+                    d.push_str(&format!("M {} Z ", ring_str(ring)));
+                }
+                svg += &format!(
+                    "  <path d=\"{}\" fill=\"{fill}\" fill-rule=\"evenodd\" stroke=\"none\"/>\n",
+                    d.trim()
+                );
+            } else {
+                svg += &format!(
+                    "  <polygon points=\"{}\" fill=\"{fill}\" stroke=\"none\"/>\n",
+                    ring_str(&rings[0])
+                );
+            }
         }
     }
     for entity in doc.entities().values() {
+        if !svg_entity_visible(doc, entity) {
+            continue;
+        }
+        let (stroke, sw, dash) = svg_style(doc, entity);
         match entity.geometry() {
             EntityGeometry::Line(l) => {
                 svg += &format!(
-                    "  <line x1=\"{:.3}\" y1=\"{:.3}\" x2=\"{:.3}\" y2=\"{:.3}\" stroke=\"black\" stroke-width=\"1\"/>\n",
+                    "  <line x1=\"{:.3}\" y1=\"{:.3}\" x2=\"{:.3}\" y2=\"{:.3}\" stroke=\"{stroke}\" stroke-width=\"{sw}\"{dash}/>\n",
                     sx(l.start.x), sy(l.start.y), sx(l.end.x), sy(l.end.y)
                 );
             }
             EntityGeometry::Circle(c) => {
                 svg += &format!(
-                    "  <circle cx=\"{:.3}\" cy=\"{:.3}\" r=\"{:.3}\" fill=\"none\" stroke=\"black\" stroke-width=\"1\"/>\n",
+                    "  <circle cx=\"{:.3}\" cy=\"{:.3}\" r=\"{:.3}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{sw}\"{dash}/>\n",
                     sx(c.center.x), sy(c.center.y), c.radius
                 );
             }
@@ -90,7 +145,7 @@ pub fn export(doc: &Document) -> Result<String, String> {
                 let sp = a.start_point();
                 let ep = a.end_point();
                 svg += &format!(
-                    "  <path d=\"M {:.3} {:.3} A {:.3} {:.3} 0 {large} {sweep} {:.3} {:.3}\" fill=\"none\" stroke=\"black\" stroke-width=\"1\"/>\n",
+                    "  <path d=\"M {:.3} {:.3} A {:.3} {:.3} 0 {large} {sweep} {:.3} {:.3}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{sw}\"{dash}/>\n",
                     sx(sp.x), sy(sp.y), a.radius, a.radius, sx(ep.x), sy(ep.y)
                 );
             }
@@ -105,13 +160,13 @@ pub fn export(doc: &Document) -> Result<String, String> {
                     .collect();
                 let tag = if p.is_closed { "polygon" } else { "polyline" };
                 svg += &format!(
-                    "  <{tag} points=\"{}\" fill=\"none\" stroke=\"black\" stroke-width=\"1\"/>\n",
+                    "  <{tag} points=\"{}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{sw}\"{dash}/>\n",
                     pts.join(" ")
                 );
             }
             EntityGeometry::Dimension { .. } | EntityGeometry::Text { .. } => {
                 // 标注 / 文字：分解为折线笔画
-                for (pts, closed) in entity_polylines(entity) {
+                for (pts, closed) in entity_polylines_in(doc, entity) {
                     if pts.len() < 2 {
                         continue;
                     }
@@ -121,12 +176,43 @@ pub fn export(doc: &Document) -> Result<String, String> {
                         .collect();
                     let tag = if closed { "polygon" } else { "polyline" };
                     svg += &format!(
-                        "  <{tag} points=\"{}\" fill=\"none\" stroke=\"black\" stroke-width=\"1\"/>\n",
+                        "  <{tag} points=\"{}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{sw}\"{dash}/>\n",
                         pts_str.join(" ")
                     );
                 }
             }
-            _ => {}
+            _ => {
+                // 其余类型（椭圆 / 样条 / NURBS / 块参照 / 实心体轮廓等）：通用折线输出
+                for (pts, closed) in entity_polylines_in(doc, entity) {
+                    if pts.len() < 2 {
+                        continue;
+                    }
+                    let pts_str: Vec<String> = pts
+                        .iter()
+                        .map(|p| format!("{:.3},{:.3}", sx(p.x), sy(p.y)))
+                        .collect();
+                    let tag = if closed { "polygon" } else { "polyline" };
+                    svg += &format!(
+                        "  <{tag} points=\"{}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{sw}\"{dash}/>\n",
+                        pts_str.join(" ")
+                    );
+                }
+            }
+        }
+        // 非实心图案填充：裁剪到边界内的图案线
+        for (pts, _) in entity_hatch_patterns_in(doc, entity) {
+            if pts.len() < 2 {
+                continue;
+            }
+            let pts_str: Vec<String> = pts
+                .iter()
+                .map(|p| format!("{:.3},{:.3}", sx(p.x), sy(p.y)))
+                .collect();
+            svg += &format!(
+                "  <polyline points=\"{}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{:.3}\"/>\n",
+                pts_str.join(" "),
+                sw.min(1.5)
+            );
         }
     }
     svg += "</svg>\n";

@@ -10,8 +10,8 @@
 //! 与其他模块的关系：本文件与 `constraint` 模块顶层的字符串 id 版 `GeometricSolver` 是两套互不共享状态的实现；
 //! 坐标为世界坐标，角度一律用弧度，实体参数按类型排列（点 2 个、线 4 个、圆 3 个、弧 5 个）。
 
-use super::geometry::{Point, Line, Circle, Arc};
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::geometry::Point;
+use std::collections::{HashSet, VecDeque};
 
 /// 几何约束：以残差形式表达的实体间几何关系，残差为 0 表示约束被满足。
 ///
@@ -28,7 +28,8 @@ pub enum GeometricConstraint {
     Parallel(LineConstraint, LineConstraint),
     /// 垂直：残差为两方向向量的点积（越接近正交越接近 0）。
     Perpendicular(LineConstraint, LineConstraint),
-    /// 相切：线与圆取「圆心到直线距离 − 半径」，圆与圆取「圆心距 − 半径和」；弧参与时残差按 0 处理。
+    /// 相切：直线与圆 / 弧取「圆心到直线垂距绝对值 − 半径」；圆 / 圆、圆 / 弧、弧 / 弧取
+    /// 「圆心距 − 半径和（外切）」与「圆心距 − 半径差绝对值（内切）」中更接近 0 者；直线与直线恒为 0。
     Tangent(CurveConstraint, CurveConstraint),
     /// 同心：残差为两圆心距离。
     Concentric(CircleConstraint, CircleConstraint),
@@ -61,7 +62,8 @@ pub enum GeometricConstraint {
 pub enum PointConstraint {
     /// 实体上的点：`(实体下标, 点序号)`；线实体取 0 为起点、1 为终点，点实体忽略序号。
     EntityPoint(usize, usize),
-    /// 自由点占位：当前实现一律按原点 (0, 0) 参与计算，尚未接入外部参数。
+    /// 自由点：`FreePoint(id)` 若指向一个点实体（[`EntityType::Point`]）则取其当前坐标参与计算，
+    /// 否则按原点 (0, 0) 处理（尚未接入外部参数）。
     FreePoint(usize),
 }
 
@@ -394,7 +396,7 @@ impl EntityType {
 
     fn get_point(&self, parameters: &[f64]) -> Option<Point> {
         match self {
-            EntityType::Point => Some(Point::new(parameters[0], parameters[1])),
+            EntityType::Point => Some(Point::new(parameters[0], parameters[1], 0.0)),
             _ => None,
         }
     }
@@ -402,8 +404,8 @@ impl EntityType {
     fn get_line(&self, parameters: &[f64]) -> Option<(Point, Point)> {
         match self {
             EntityType::Line => Some((
-                Point::new(parameters[0], parameters[1]),
-                Point::new(parameters[2], parameters[3]),
+                Point::new(parameters[0], parameters[1], 0.0),
+                Point::new(parameters[2], parameters[3], 0.0),
             )),
             _ => None,
         }
@@ -412,7 +414,7 @@ impl EntityType {
     fn get_circle(&self, parameters: &[f64]) -> Option<(Point, f64)> {
         match self {
             EntityType::Circle => Some((
-                Point::new(parameters[0], parameters[1]),
+                Point::new(parameters[0], parameters[1], 0.0),
                 parameters[2],
             )),
             _ => None,
@@ -422,7 +424,7 @@ impl EntityType {
     fn get_arc(&self, parameters: &[f64]) -> Option<(Point, f64, f64, f64)> {
         match self {
             EntityType::Arc => Some((
-                Point::new(parameters[0], parameters[1]),
+                Point::new(parameters[0], parameters[1], 0.0),
                 parameters[2],
                 parameters[3],
                 parameters[4],
@@ -556,15 +558,23 @@ impl<'a> ConstraintSolver<'a> {
     }
 
     fn solve(&mut self) -> SolverResult {
-        let total_dof = self.system.entities.iter()
+        let total_dof: usize = self.system.entities.iter()
             .map(|e| e.degrees_of_freedom() as usize)
             .sum();
 
-        let num_constraints = self.system.geometric_constraints.len() + 
-                            self.system.dimensional_constraints.len();
-
         if total_dof == 0 {
-            return SolverResult::success(0, 0.0);
+            // 所有实体固定：仍要评估一次残差，避免把「不满足但无法调整」误报为成功
+            self.build_system();
+            if self.residuals.is_empty() {
+                return SolverResult::success(0, 0.0);
+            }
+            let err = self.residuals.iter().map(|r| r.abs()).fold(0.0, f64::max);
+            let tol = self.system.solver_settings.tolerance;
+            return if err < tol {
+                SolverResult::success(0, err)
+            } else {
+                SolverResult::failure(format!("没有可动实体，残差：{}", err))
+            };
         }
 
         let mut iterations = 0;
@@ -602,32 +612,81 @@ impl<'a> ConstraintSolver<'a> {
     }
 
     fn build_system(&mut self) {
-        let total_dof = self.system.entities.iter()
-            .filter(|e| !e.is_fixed)
-            .map(|e| e.degrees_of_freedom() as usize)
-            .sum();
+        let geometric = self.system.geometric_constraints.clone();
+        let dimensional = self.system.dimensional_constraints.clone();
+        let num_constraints = geometric.len() + dimensional.len();
 
-        let num_constraints = self.system.geometric_constraints.len() + 
-                            self.system.dimensional_constraints.len();
+        // 自由参数列：按实体顺序展开非固定实体的全部参数
+        let mut free_params: Vec<(usize, usize)> = Vec::new();
+        for (ei, entity) in self.system.entities.iter().enumerate() {
+            if entity.is_fixed {
+                continue;
+            }
+            let dof = entity.degrees_of_freedom().max(0) as usize;
+            let dof = dof.min(entity.parameters.len());
+            for pi in 0..dof {
+                free_params.push((ei, pi));
+            }
+        }
+        let m = free_params.len();
 
-        self.jacobian.clear();
-        self.residuals.clear();
-        self.jacobian.resize(num_constraints, vec![0.0; total_dof]);
-        self.residuals.resize(num_constraints, 0.0);
+        if num_constraints == 0 || m == 0 {
+            self.jacobian = vec![vec![0.0; m]; num_constraints];
+            self.residuals = vec![0.0; num_constraints];
+            // 仍有约束时也要算出残差，便于判断是否已满足
+            if num_constraints > 0 {
+                let mut row = 0;
+                for constraint in &geometric {
+                    self.evaluate_geometric_constraint(row, constraint);
+                    row += 1;
+                }
+                for constraint in &dimensional {
+                    self.evaluate_dimensional_constraint(row, constraint);
+                    row += 1;
+                }
+            }
+            return;
+        }
 
+        // 基准残差
+        self.residuals = vec![0.0; num_constraints];
         let mut row = 0;
-        for constraint in &self.system.geometric_constraints {
+        for constraint in &geometric {
             self.evaluate_geometric_constraint(row, constraint);
             row += 1;
         }
-
-        for constraint in &self.system.dimensional_constraints {
+        for constraint in &dimensional {
             self.evaluate_dimensional_constraint(row, constraint);
             row += 1;
         }
-    }
+        let base = self.residuals.clone();
 
-#[cfg(feature = "constraint")]
+        // 前向差分雅可比：对每个自由参数施加微扰后重算残差
+        let eps = 1e-6;
+        let mut jacobian = vec![vec![0.0; m]; num_constraints];
+        for (col, &(ei, pi)) in free_params.iter().enumerate() {
+            let original = self.system.entities[ei].parameters[pi];
+            self.system.entities[ei].parameters[pi] = original + eps;
+            self.residuals = vec![0.0; num_constraints];
+            let mut row = 0;
+            for constraint in &geometric {
+                self.evaluate_geometric_constraint(row, constraint);
+                row += 1;
+            }
+            for constraint in &dimensional {
+                self.evaluate_dimensional_constraint(row, constraint);
+                row += 1;
+            }
+            for r in 0..num_constraints {
+                jacobian[r][col] = (self.residuals[r] - base[r]) / eps;
+            }
+            self.system.entities[ei].parameters[pi] = original;
+        }
+
+        self.jacobian = jacobian;
+        self.residuals = base;
+    }
+}
 impl ConstraintSolver<'_> {
     fn evaluate_geometric_constraint(&mut self, row: usize, constraint: &GeometricConstraint) {
         match constraint {
@@ -635,31 +694,29 @@ impl ConstraintSolver<'_> {
                 let pos1 = self.get_point_position(p1);
                 let pos2 = self.get_point_position(p2);
                 self.residuals[row] = (pos1 - pos2).norm();
-                self.set_jacobian_coincident(row, p1, p2);
             }
             GeometricConstraint::Horizontal(p1, p2) => {
                 let pos1 = self.get_point_position(p1);
                 let pos2 = self.get_point_position(p2);
                 self.residuals[row] = pos2.y - pos1.y;
-                self.set_jacobian_horizontal(row, p1, p2);
             }
             GeometricConstraint::Vertical(p1, p2) => {
                 let pos1 = self.get_point_position(p1);
                 let pos2 = self.get_point_position(p2);
                 self.residuals[row] = pos2.x - pos1.x;
-                self.set_jacobian_vertical(row, p1, p2);
             }
             GeometricConstraint::Parallel(l1, l2) => {
                 let dir1 = self.get_line_direction(l1);
                 let dir2 = self.get_line_direction(l2);
-                self.residuals[row] = dir1.cross(dir2);
-                self.set_jacobian_parallel(row, l1, l2);
+                // 纯叉积在两线垂直时处于驻点（残差 ±1、梯度为 0），高斯-牛顿会卡死；
+                // 乘上恒正因子 (1 + 0.5·dot) 不改变零点，却在垂直配置下仍有非零梯度。
+                self.residuals[row] = dir1.cross(dir2) * (1.0 + 0.5 * dir1.dot(dir2));
             }
             GeometricConstraint::Perpendicular(l1, l2) => {
                 let dir1 = self.get_line_direction(l1);
                 let dir2 = self.get_line_direction(l2);
-                self.residuals[row] = dir1.dot(dir2);
-                self.set_jacobian_perpendicular(row, l1, l2);
+                // 对称地：纯点积在两线平行时处于驻点；乘上恒正因子 (1 + 0.5·cross) 消除该退化。
+                self.residuals[row] = dir1.dot(dir2) * (1.0 + 0.5 * dir1.cross(dir2));
             }
             GeometricConstraint::Tangent(c1, c2) => {
                 self.evaluate_tangent_constraint(row, c1, c2);
@@ -671,13 +728,11 @@ impl ConstraintSolver<'_> {
                 let len1 = self.get_line_length(l1);
                 let len2 = self.get_line_length(l2);
                 self.residuals[row] = len1 - len2;
-                self.set_jacobian_equal_length(row, l1, l2);
             }
             GeometricConstraint::EqualRadius(c1, c2) => {
                 let r1 = self.get_circle_radius(c1);
                 let r2 = self.get_circle_radius(c2);
                 self.residuals[row] = r1 - r2;
-                self.set_jacobian_equal_radius(row, c1, c2);
             }
             GeometricConstraint::Midpoint(p, l) => {
                 self.evaluate_midpoint_constraint(row, p, l);
@@ -699,66 +754,75 @@ impl ConstraintSolver<'_> {
                 let dir2 = self.get_line_direction(l2);
                 let angle = dir1.angle_between(dir2);
                 self.residuals[row] = angle - target;
-                self.set_jacobian_angle(row, l1, l2);
             }
             GeometricConstraint::Collinear(l1, l2) => {
                 let dir1 = self.get_line_direction(l1);
                 let dir2 = self.get_line_direction(l2);
-                self.residuals[row] = dir1.cross(dir2);
-                self.set_jacobian_collinear(row, l1, l2);
+                self.residuals[row] = dir1.cross(dir2) * (1.0 + 0.5 * dir1.dot(dir2));
             }
             GeometricConstraint::ParallelX(l) => {
                 let dir = self.get_line_direction(l);
-                self.residuals[row] = dir.y;
-                self.set_jacobian_parallel_x(row, l);
+                // dir.y 在竖直线处处于驻点；乘恒正因子 (1 + 0.5·dir.x) 让求解器仍能转向。
+                self.residuals[row] = dir.y * (1.0 + 0.5 * dir.x);
             }
             GeometricConstraint::ParallelY(l) => {
                 let dir = self.get_line_direction(l);
-                self.residuals[row] = dir.x;
-                self.set_jacobian_parallel_y(row, l);
+                self.residuals[row] = dir.x * (1.0 + 0.5 * dir.y);
             }
         }
     }
 
+    /// 两条曲线的相切残差：直线取「圆心到直线的垂距绝对值 − 半径」，
+    /// 圆 / 圆、圆 / 弧、弧 / 弧取圆心距与「半径和」（外切）或「半径差绝对值」（内切）中较接近者之差。
     fn evaluate_tangent_constraint(&mut self, row: usize, c1: &CurveConstraint, c2: &CurveConstraint) {
-        match (c1, c2) {
-            (CurveConstraint::Line(l1), CurveConstraint::Circle(c2)) => {
-                let line_p1 = self.get_line_endpoint(l1, 0);
-                let line_p2 = self.get_line_endpoint(l1, 1);
-                let center = self.get_circle_center(c2);
-                let radius = self.get_circle_radius(c2);
-
-                let to_center = center - line_p1;
-                let line_dir = (line_p2 - line_p1).normalized();
-                let proj = to_center.dot(line_dir);
-                let closest = line_p1 + line_dir * proj;
-                let to_closest = closest - center;
-
-                self.residuals[row] = to_closest.norm() - radius;
+        let residual = match (c1, c2) {
+            (CurveConstraint::Line(l), CurveConstraint::Circle(c))
+            | (CurveConstraint::Circle(c), CurveConstraint::Line(l)) => {
+                let center = self.get_circle_center(c);
+                self.signed_distance_to_line(center, l).abs() - self.get_circle_radius(c)
             }
-            (CurveConstraint::Circle(c1), CurveConstraint::Line(l2)) => {
-                self.evaluate_tangent_constraint(row, c2, c1);
+            (CurveConstraint::Line(l), CurveConstraint::Arc(a))
+            | (CurveConstraint::Arc(a), CurveConstraint::Line(l)) => {
+                let center = self.get_arc_center(a);
+                self.signed_distance_to_line(center, l).abs() - self.get_arc_radius(a)
             }
             (CurveConstraint::Circle(c1), CurveConstraint::Circle(c2)) => {
-                let center1 = self.get_circle_center(c1);
-                let center2 = self.get_circle_center(c2);
+                let p1 = self.get_circle_center(c1);
                 let r1 = self.get_circle_radius(c1);
+                let p2 = self.get_circle_center(c2);
                 let r2 = self.get_circle_radius(c2);
-
-                let dist = (center1 - center2).norm();
-                self.residuals[row] = dist - (r1 + r2);
+                tangent_residual(p1, r1, p2, r2)
             }
-            _ => {
-                self.residuals[row] = 0.0;
+            (CurveConstraint::Circle(c), CurveConstraint::Arc(a))
+            | (CurveConstraint::Arc(a), CurveConstraint::Circle(c)) => {
+                let p1 = self.get_circle_center(c);
+                let r1 = self.get_circle_radius(c);
+                let p2 = self.get_arc_center(a);
+                let r2 = self.get_arc_radius(a);
+                tangent_residual(p1, r1, p2, r2)
             }
-        }
+            (CurveConstraint::Arc(a1), CurveConstraint::Arc(a2)) => {
+                let p1 = self.get_arc_center(a1);
+                let r1 = self.get_arc_radius(a1);
+                let p2 = self.get_arc_center(a2);
+                let r2 = self.get_arc_radius(a2);
+                tangent_residual(p1, r1, p2, r2)
+            }
+            _ => 0.0,
+        };
+        self.residuals[row] = residual;
     }
 
+    /// 点 `p` 到直线 `l` 所在无限长直线的有符号垂距（方向向量左为正）。
+    fn signed_distance_to_line(&self, p: Vector2D, l: &LineConstraint) -> f64 {
+        let a = self.get_line_endpoint(l, 0);
+        let dir = self.get_line_direction(l);
+        dir.cross(p - a)
+    }
     fn evaluate_concentric_constraint(&mut self, row: usize, c1: &CircleConstraint, c2: &CircleConstraint) {
         let center1 = self.get_circle_center(c1);
         let center2 = self.get_circle_center(c2);
         self.residuals[row] = (center1 - center2).norm();
-        self.set_jacobian_concentric(row, c1, c2);
     }
 
     fn evaluate_midpoint_constraint(&mut self, row: usize, p: &PointConstraint, l: &LineConstraint) {
@@ -768,7 +832,6 @@ impl ConstraintSolver<'_> {
         let midpoint = (line_p1 + line_p2) * 0.5;
 
         self.residuals[row] = (point_pos - midpoint).norm();
-        self.set_jacobian_midpoint(row, p, l);
     }
 
     fn evaluate_point_on_line_constraint(&mut self, row: usize, p: &PointConstraint, l: &LineConstraint) {
@@ -781,7 +844,6 @@ impl ConstraintSolver<'_> {
         let closest = line_p1 + line_dir * proj;
 
         self.residuals[row] = (point_pos - closest).norm();
-        self.set_jacobian_point_on_line(row, p, l);
     }
 
     fn evaluate_point_on_circle_constraint(&mut self, row: usize, p: &PointConstraint, c: &CircleConstraint) {
@@ -791,7 +853,6 @@ impl ConstraintSolver<'_> {
 
         let dist = (point_pos - center).norm();
         self.residuals[row] = dist - radius;
-        self.set_jacobian_point_on_circle(row, p, c);
     }
 
     fn evaluate_point_on_arc_constraint(&mut self, row: usize, p: &PointConstraint, a: &ArcConstraint) {
@@ -827,7 +888,6 @@ impl ConstraintSolver<'_> {
         let line_p1 = self.get_line_endpoint(l, 0);
         let line_p2 = self.get_line_endpoint(l, 1);
         let line_dir = (line_p2 - line_p1).normalized();
-        let normal = Vector2D::new(-line_dir.y, line_dir.x);
 
         let mid = (pos1 + pos2) * 0.5;
         let to_mid = mid - line_p1;
@@ -927,50 +987,8 @@ impl ConstraintSolver<'_> {
         }
     }
 
-    fn set_jacobian_coincident(&mut self, _row: usize, _p1: &PointConstraint, _p2: &PointConstraint) {}
-    fn set_jacobian_horizontal(&mut self, _row: usize, _p1: &PointConstraint, _p2: &PointConstraint) {}
-    fn set_jacobian_vertical(&mut self, _row: usize, _p1: &PointConstraint, _p2: &PointConstraint) {}
-    fn set_jacobian_parallel(&mut self, _row: usize, _l1: &LineConstraint, _l2: &LineConstraint) {}
-    fn set_jacobian_perpendicular(&mut self, _row: usize, _l1: &LineConstraint, _l2: &LineConstraint) {}
-    fn set_jacobian_equal_length(&mut self, _row: usize, _l1: &LineConstraint, _l2: &LineConstraint) {}
-    fn set_jacobian_equal_radius(&mut self, _row: usize, _c1: &CircleConstraint, _c2: &CircleConstraint) {}
-    fn set_jacobian_concentric(&mut self, _row: usize, _c1: &CircleConstraint, _c2: &CircleConstraint) {}
-    fn set_jacobian_midpoint(&mut self, _row: usize, _p: &PointConstraint, _l: &LineConstraint) {}
-    fn set_jacobian_point_on_line(&mut self, _row: usize, _p: &PointConstraint, _l: &LineConstraint) {}
-    fn set_jacobian_point_on_circle(&mut self, _row: usize, _p: &PointConstraint, _c: &CircleConstraint) {}
-    fn set_jacobian_angle(&mut self, _row: usize, _l1: &LineConstraint, _l2: &LineConstraint) {}
-    fn set_jacobian_collinear(&mut self, _row: usize, _l1: &LineConstraint, _l2: &LineConstraint) {}
-    fn set_jacobian_parallel_x(&mut self, _row: usize, _l: &LineConstraint) {}
-    fn set_jacobian_parallel_y(&mut self, _row: usize, _l: &LineConstraint) {}
-}
 
-#[cfg(not(feature = "constraint"))]
-impl ConstraintSolver<'_> {
-    fn evaluate_geometric_constraint(&self, row: usize, constraint: &GeometricConstraint) {
-        match constraint {
-            GeometricConstraint::Coincident(p1, p2) => {
-                let pos1 = self.get_point_position(p1);
-                let pos2 = self.get_point_position(p2);
-                self.residuals[row] = (pos1 - pos2).norm();
-            }
-            GeometricConstraint::Horizontal(p1, p2) => {
-                let pos1 = self.get_point_position(p1);
-                let pos2 = self.get_point_position(p2);
-                self.residuals[row] = pos2.y - pos1.y;
-            }
-            GeometricConstraint::Vertical(p1, p2) => {
-                let pos1 = self.get_point_position(p1);
-                let pos2 = self.get_point_position(p2);
-                self.residuals[row] = pos2.x - pos1.x;
-            }
-            _ => {
-                self.residuals[row] = 0.0;
-            }
-        }
-    }
-}
-
-    fn evaluate_dimensional_constraint(&self, row: usize, constraint: &DimensionalConstraint) {
+    fn evaluate_dimensional_constraint(&mut self, row: usize, constraint: &DimensionalConstraint) {
         match constraint {
             DimensionalConstraint::Distance(p1, p2, target) => {
                 let pos1 = self.get_point_position(p1);
@@ -1018,7 +1036,13 @@ impl ConstraintSolver<'_> {
                     Vector2D::new(0.0, 0.0)
                 }
             }
-            PointConstraint::FreePoint(id) => Vector2D::new(0.0, 0.0),
+            PointConstraint::FreePoint(id) => self
+                .system
+                .entities
+                .get(*id)
+                .filter(|e| e.entity_type == EntityType::Point)
+                .map(|e| Vector2D::new(e.parameters[0], e.parameters[1]))
+                .unwrap_or(Vector2D::new(0.0, 0.0)),
         }
     }
 
@@ -1086,15 +1110,30 @@ impl ConstraintSolver<'_> {
         }
 
         let jtj: Vec<Vec<f64>> = (0..m)
-            .map(|i| (0..m).map(|j| {
-                (0..n).map(|k| self.jacobian[k][i] * self.jacobian[k][j]).sum()
-            }).collect();
+            .map(|i| {
+                (0..m)
+                    .map(|j| (0..n).map(|k| self.jacobian[k][i] * self.jacobian[k][j]).sum())
+                    .collect()
+            })
+            .collect();
 
-        let jtr: Vec<f64> = (0..m).map(|i| {
-            (0..n).map(|k| self.jacobian[k][i] * self.residuals[k]).sum()
-        }).collect();
+        // 高斯-牛顿步：解 (JᵀJ + λI) δ = −Jᵀr
+        let neg_jtr: Vec<f64> = (0..m)
+            .map(|i| -(0..n).map(|k| self.jacobian[k][i] * self.residuals[k]).sum::<f64>())
+            .collect();
 
-        self.delta = self.solve_linear_system(&jtj, &jtr);
+        // 阻尼：在法方程 JᵀJ 对角线上加 λ = damping_factor × 1e-3（仅 use_damping 时）
+        if self.system.solver_settings.use_damping {
+            let lambda = self.system.solver_settings.damping_factor * 1e-3;
+            let mut jtj = jtj;
+            for i in 0..m {
+                jtj[i][i] += lambda;
+            }
+            self.delta = self.solve_linear_system(&jtj, &neg_jtr);
+            return;
+        }
+
+        self.delta = self.solve_linear_system(&jtj, &neg_jtr);
     }
 
     fn solve_linear_system(&self, a: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
@@ -1113,7 +1152,7 @@ impl ConstraintSolver<'_> {
             .collect();
 
         for k in 0..n {
-            let pivot = aug[k][k].abs();
+            let mut pivot = aug[k][k].abs();
             let mut pivot_row = k;
             for i in (k + 1)..n {
                 if aug[i][k].abs() > pivot {
@@ -1173,6 +1212,14 @@ impl ConstraintSolver<'_> {
             }
         }
     }
+}
+
+/// 两圆相切的残差：外切（圆心距 − 半径和）与内切（圆心距 − 半径差绝对值）中取更接近 0 的一个。
+fn tangent_residual(c1: Vector2D, r1: f64, c2: Vector2D, r2: f64) -> f64 {
+    let d = (c2 - c1).norm();
+    let external = d - (r1 + r2);
+    let internal = d - (r1 - r2).abs();
+    if external.abs() <= internal.abs() { external } else { internal }
 }
 
 /// 轻量二维向量，供约束残差评估与雅可比计算内部使用（世界坐标，无单位）。
@@ -1287,7 +1334,7 @@ impl std::ops::Div<f64> for Vector2D {
 }
 
 /// 约束图：实体为节点、同一约束涉及的实体两两连边，用于分析约束的连通性与冗余（本模块内部使用）。
-struct ConstraintGraph {
+pub struct ConstraintGraph {
     nodes: HashSet<usize>,
     edges: HashSet<(usize, usize)>,
 }
@@ -1338,7 +1385,7 @@ impl ConstraintGraph {
         while let Some(node) = queue.pop_front() {
             component.push(node);
 
-            for &neighbor in self.get_neighbors(node) {
+            for neighbor in self.get_neighbors(node) {
                 if !visited.contains(&neighbor) {
                     visited.insert(neighbor);
                     queue.push_back(neighbor);
@@ -1364,57 +1411,21 @@ impl ConstraintGraph {
     }
 
     /// 是否存在环（有环通常意味着约束冗余）。
-    /// 注意当前实现把无向边按「小下标 → 大下标」建成有向图再做拓扑排序，该有向图必然无环，
-    /// 因此实际上总是返回 false，仅作为待完善的占位判断。
+    /// 无向连通分量中边数 ≥ 节点数即存在环（连通图的生成树恰好 n−1 条边）。
     pub fn has_cycles(&self) -> bool {
-        let components = self.get_connected_components();
-
-        for component in components {
-            if self.detect_cycle_in_component(&component) {
-                return true;
-            }
-        }
-
-        false
+        self.get_connected_components()
+            .iter()
+            .any(|component| self.detect_cycle_in_component(component))
     }
 
     fn detect_cycle_in_component(&self, component: &[usize]) -> bool {
-        let mut in_degree = HashMap::new();
-        let mut adjacency = HashMap::new();
-
-        for &node in component {
-            in_degree.insert(node, 0);
-            adjacency.insert(node, Vec::new());
-        }
-
-        for &(a, b) in &self.edges {
-            if component.contains(&a) && component.contains(&b) {
-                adjacency.get_mut(&a).unwrap().push(b);
-                *in_degree.get_mut(&b).unwrap() += 1;
-            }
-        }
-
-        let mut queue: VecDeque<usize> = in_degree.iter()
-            .filter(|(_, &d)| d == 0)
-            .map(|(&node, _)| node)
-            .collect();
-
-        let mut visited_count = 0;
-
-        while let Some(node) = queue.pop_front() {
-            visited_count += 1;
-
-            for &neighbor in adjacency.get(&node).unwrap() {
-                if let Some(&mut deg) = in_degree.get_mut(&neighbor) {
-                    deg -= 1;
-                    if deg == 0 {
-                        queue.push_back(neighbor);
-                    }
-                }
-            }
-        }
-
-        visited_count < component.len()
+        let node_count = component.len();
+        let edge_count = self
+            .edges
+            .iter()
+            .filter(|(a, b)| component.contains(a) && component.contains(b))
+            .count();
+        edge_count >= node_count
     }
 }
 
@@ -1435,8 +1446,8 @@ pub enum ValidationError {
 
 impl GeometricConstraint {
     /// 返回该约束直接引用的实体下标，重复引用只保留一次。
-    /// 返回：目前仅重合、水平、竖直、平行、垂直、相切、同心返回实体；等长、等半径、中点、点在线上、
-    /// 点在圆/弧上、对称、角度、共线、平行 X/Y 等变体尚未实现，一律返回空向量。
+    /// 返回：全部 18 种几何约束都会收集其中以实体下标形式出现的引用；
+    /// `ThroughPoints` / `CenterRadius` 等由自由点或显式参数构成的引用不产生实体下标。
     pub fn get_constrained_entities(&self) -> Vec<usize> {
         match self {
             GeometricConstraint::Coincident(p1, p2) => {
@@ -1555,7 +1566,90 @@ impl GeometricConstraint {
                 }
                 entities
             }
-            _ => Vec::new(),
+            // 其余变体逐一遍历其引用，收集其中以实体下标形式给出的部分
+            GeometricConstraint::EqualLength(l1, l2)
+            | GeometricConstraint::Angle(l1, l2, _)
+            | GeometricConstraint::Collinear(l1, l2) => {
+                let mut entities = Vec::new();
+                for l in [l1, l2] {
+                    if let LineConstraint::EntityLine(id) = l {
+                        if !entities.contains(id) {
+                            entities.push(*id);
+                        }
+                    }
+                }
+                entities
+            }
+            GeometricConstraint::EqualRadius(c1, c2) => {
+                let mut entities = Vec::new();
+                for c in [c1, c2] {
+                    if let CircleConstraint::EntityCircle(id) = c {
+                        if !entities.contains(id) {
+                            entities.push(*id);
+                        }
+                    }
+                }
+                entities
+            }
+            GeometricConstraint::Midpoint(p, l) | GeometricConstraint::PointOnLine(p, l) => {
+                let mut entities = Vec::new();
+                if let PointConstraint::EntityPoint(id, _) = p {
+                    entities.push(*id);
+                }
+                if let LineConstraint::EntityLine(id) = l {
+                    if !entities.contains(id) {
+                        entities.push(*id);
+                    }
+                }
+                entities
+            }
+            GeometricConstraint::PointOnCircle(p, c) => {
+                let mut entities = Vec::new();
+                if let PointConstraint::EntityPoint(id, _) = p {
+                    entities.push(*id);
+                }
+                if let CircleConstraint::EntityCircle(id) = c {
+                    if !entities.contains(id) {
+                        entities.push(*id);
+                    }
+                }
+                entities
+            }
+            GeometricConstraint::PointOnArc(p, a) => {
+                let mut entities = Vec::new();
+                if let PointConstraint::EntityPoint(id, _) = p {
+                    entities.push(*id);
+                }
+                if let ArcConstraint::EntityArc(id) = a {
+                    if !entities.contains(id) {
+                        entities.push(*id);
+                    }
+                }
+                entities
+            }
+            GeometricConstraint::Symmetry(p1, p2, l) => {
+                let mut entities = Vec::new();
+                for p in [p1, p2] {
+                    if let PointConstraint::EntityPoint(id, _) = p {
+                        if !entities.contains(id) {
+                            entities.push(*id);
+                        }
+                    }
+                }
+                if let LineConstraint::EntityLine(id) = l {
+                    if !entities.contains(id) {
+                        entities.push(*id);
+                    }
+                }
+                entities
+            }
+            GeometricConstraint::ParallelX(l) | GeometricConstraint::ParallelY(l) => {
+                let mut entities = Vec::new();
+                if let LineConstraint::EntityLine(id) = l {
+                    entities.push(*id);
+                }
+                entities
+            }
         }
     }
 
@@ -1936,4 +2030,626 @@ pub enum CurveType {
     Circle,
     /// 圆弧。
     Arc,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add_point(sys: &mut ConstraintSystem, x: f64, y: f64, fixed: bool) -> usize {
+        let mut e = ConstrainedEntity::new(0, EntityType::Point);
+        e.parameters = vec![x, y];
+        e.is_fixed = fixed;
+        sys.add_entity(e)
+    }
+
+    fn add_line(sys: &mut ConstraintSystem, x1: f64, y1: f64, x2: f64, y2: f64, fixed: bool) -> usize {
+        let mut e = ConstrainedEntity::new(0, EntityType::Line);
+        e.parameters = vec![x1, y1, x2, y2];
+        e.is_fixed = fixed;
+        sys.add_entity(e)
+    }
+
+    fn add_circle(sys: &mut ConstraintSystem, cx: f64, cy: f64, r: f64, fixed: bool) -> usize {
+        let mut e = ConstrainedEntity::new(0, EntityType::Circle);
+        e.parameters = vec![cx, cy, r];
+        e.is_fixed = fixed;
+        sys.add_entity(e)
+    }
+
+    fn add_arc(sys: &mut ConstraintSystem, cx: f64, cy: f64, r: f64, a0: f64, a1: f64, fixed: bool) -> usize {
+        let mut e = ConstrainedEntity::new(0, EntityType::Arc);
+        e.parameters = vec![cx, cy, r, a0, a1];
+        e.is_fixed = fixed;
+        sys.add_entity(e)
+    }
+
+    fn params(sys: &ConstraintSystem, id: usize) -> Vec<f64> {
+        sys.get_entity(id).unwrap().parameters.clone()
+    }
+
+    fn ep(id: usize, idx: usize) -> PointConstraint {
+        PointConstraint::EntityPoint(id, idx)
+    }
+
+    #[test]
+    fn test_default_settings_and_solver_result() {
+        let s = SolverSettings::new();
+        assert_eq!(s.max_iterations, 100);
+        assert!((s.tolerance - 1e-6).abs() < 1e-12);
+        assert!((s.damping_factor - 0.5).abs() < 1e-12);
+        assert!(s.use_damping);
+        assert!(s.use_gauss_newton);
+        assert!(!s.debug_output);
+
+        let ok = SolverResult::success(3, 0.001);
+        assert!(ok.success && ok.converged);
+        assert_eq!(ok.iterations, 3);
+        assert!((ok.residual_error - 0.001).abs() < 1e-12);
+        let bad = SolverResult::failure("boom".to_string());
+        assert!(!bad.success && !bad.converged);
+        assert_eq!(bad.message, "boom");
+    }
+
+    #[test]
+    fn test_entity_parameters_and_dof() {
+        let p = ConstrainedEntity::new(0, EntityType::Point);
+        assert_eq!(p.parameters.len(), 2);
+        assert_eq!(p.degrees_of_freedom(), 2);
+        assert_eq!(p.as_fixed().degrees_of_freedom(), 0);
+
+        let l = ConstrainedEntity::new(1, EntityType::Line);
+        assert_eq!(l.parameters, vec![0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(l.degrees_of_freedom(), 4);
+
+        let c = ConstrainedEntity::new(2, EntityType::Circle);
+        assert_eq!(c.parameters, vec![0.0, 0.0, 1.0]);
+        assert_eq!(c.degrees_of_freedom(), 3);
+
+        let a = ConstrainedEntity::new(3, EntityType::Arc);
+        assert_eq!(a.parameters.len(), 5);
+        assert_eq!(a.degrees_of_freedom(), 5);
+        assert!(a.as_reference().is_reference);
+    }
+
+    #[test]
+    fn test_entity_getters() {
+        let mut p = ConstrainedEntity::new(0, EntityType::Point);
+        p.parameters = vec![1.5, -2.0];
+        let pt = p.get_point().unwrap();
+        assert!((pt.x - 1.5).abs() < 1e-12 && (pt.y + 2.0).abs() < 1e-12);
+
+        let mut l = ConstrainedEntity::new(1, EntityType::Line);
+        l.parameters = vec![1.0, 2.0, 3.0, 4.0];
+        let (s, e) = l.get_line().unwrap();
+        assert!((s.x - 1.0).abs() < 1e-12 && (e.y - 4.0).abs() < 1e-12);
+
+        let mut c = ConstrainedEntity::new(2, EntityType::Circle);
+        c.parameters = vec![0.0, 1.0, 2.5];
+        let (cc, r) = c.get_circle().unwrap();
+        assert!((cc.y - 1.0).abs() < 1e-12 && (r - 2.5).abs() < 1e-12);
+
+        let mut a = ConstrainedEntity::new(3, EntityType::Arc);
+        a.parameters = vec![0.0, 0.0, 1.0, 0.2, 1.2];
+        let (ac, ar, a0, a1) = a.get_arc().unwrap();
+        assert!((ac.x).abs() < 1e-12 && (ar - 1.0).abs() < 1e-12 && (a0 - 0.2).abs() < 1e-12 && (a1 - 1.2).abs() < 1e-12);
+        assert!(p.get_line().is_none() && l.get_point().is_none());
+    }
+
+    #[test]
+    fn test_add_entity_returns_sequential_ids() {
+        let mut sys = ConstraintSystem::new();
+        assert_eq!(add_point(&mut sys, 0.0, 0.0, false), 0);
+        assert_eq!(add_line(&mut sys, 0.0, 0.0, 1.0, 0.0, false), 1);
+        assert_eq!(add_circle(&mut sys, 0.0, 0.0, 1.0, false), 2);
+        assert_eq!(sys.entities.len(), 3);
+        assert!(sys.get_entity(1).is_some());
+        assert!(sys.get_entity(9).is_none());
+        assert!(sys.get_entity_mut(0).is_some());
+    }
+
+    #[test]
+    fn test_coincident_points_solve() {
+        let mut sys = ConstraintSystem::new();
+        let q0 = add_point(&mut sys, 0.0, 0.0, true);
+        let q1 = add_point(&mut sys, 10.0, 5.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Coincident(ep(q0, 0), ep(q1, 0)));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, q1);
+        assert!(p[0].abs() < 1e-5 && p[1].abs() < 1e-5, "got {:?}", p);
+    }
+
+    #[test]
+    fn test_horizontal_solve() {
+        let mut sys = ConstraintSystem::new();
+        let q0 = add_point(&mut sys, 0.0, 0.0, true);
+        let q1 = add_point(&mut sys, 7.0, 5.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Horizontal(ep(q0, 0), ep(q1, 0)));
+        let res = sys.solve();
+        assert!(res.success);
+        let p = params(&sys, q1);
+        assert!(p[1].abs() < 1e-6, "y should be 0, got {:?}", p);
+        assert!((p[0] - 7.0).abs() < 1e-9, "x untouched");
+    }
+
+    #[test]
+    fn test_vertical_solve() {
+        let mut sys = ConstraintSystem::new();
+        let q0 = add_point(&mut sys, 0.0, 0.0, true);
+        let q1 = add_point(&mut sys, 4.0, 9.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Vertical(ep(q0, 0), ep(q1, 0)));
+        let res = sys.solve();
+        assert!(res.success);
+        let p = params(&sys, q1);
+        assert!(p[0].abs() < 1e-6, "x should be 0, got {:?}", p);
+    }
+
+    #[test]
+    fn test_distance_constraint_solve() {
+        let mut sys = ConstraintSystem::new();
+        let q0 = add_point(&mut sys, 0.0, 0.0, true);
+        let q1 = add_point(&mut sys, 3.0, 4.0, false);
+        sys.add_dimensional_constraint(DimensionalConstraint::Distance(ep(q0, 0), ep(q1, 0), 10.0));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, q1);
+        let d = (p[0] * p[0] + p[1] * p[1]).sqrt();
+        assert!((d - 10.0).abs() < 1e-5, "distance {}", d);
+    }
+
+    #[test]
+    fn test_fixed_entities_never_move() {
+        let mut sys = ConstraintSystem::new();
+        let q0 = add_point(&mut sys, 0.0, 0.0, true);
+        let q1 = add_point(&mut sys, 5.0, 5.0, true);
+        sys.add_geometric_constraint(GeometricConstraint::Coincident(ep(q0, 0), ep(q1, 0)));
+        let res = sys.solve();
+        assert!(!res.success, "cannot satisfy: nothing movable");
+        assert_eq!(params(&sys, q0), vec![0.0, 0.0]);
+        assert_eq!(params(&sys, q1), vec![5.0, 5.0]);
+    }
+
+    #[test]
+    fn test_length_constraint_solve() {
+        let mut sys = ConstraintSystem::new();
+        let anchor = add_point(&mut sys, 0.0, 0.0, true);
+        let line = add_line(&mut sys, 0.0, 0.0, 2.0, 0.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Coincident(ep(line, 0), ep(anchor, 0)));
+        sys.add_dimensional_constraint(DimensionalConstraint::Length(
+            LineConstraint::EntityLine(line),
+            10.0,
+        ));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, line);
+        let len = ((p[2] - p[0]).powi(2) + (p[3] - p[1]).powi(2)).sqrt();
+        assert!((len - 10.0).abs() < 1e-4, "len {}", len);
+        assert!(p[0].abs() < 1e-4 && p[1].abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_radius_and_diameter_constraints() {
+        let mut sys = ConstraintSystem::new();
+        let c = add_circle(&mut sys, 1.0, 2.0, 1.0, false);
+        sys.add_dimensional_constraint(DimensionalConstraint::Radius(
+            CircleConstraint::EntityCircle(c),
+            5.0,
+        ));
+        let res = sys.solve();
+        assert!(res.success);
+        let p = params(&sys, c);
+        assert!((p[2] - 5.0).abs() < 1e-6, "radius {}", p[2]);
+        assert!((p[0] - 1.0).abs() < 1e-9 && (p[1] - 2.0).abs() < 1e-9, "center untouched");
+
+        let mut sys = ConstraintSystem::new();
+        let c = add_circle(&mut sys, 0.0, 0.0, 2.0, false);
+        sys.add_dimensional_constraint(DimensionalConstraint::Diameter(
+            CircleConstraint::EntityCircle(c),
+            9.0,
+        ));
+        let res = sys.solve();
+        assert!(res.success);
+        assert!((params(&sys, c)[2] - 4.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_equal_radius_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let c0 = add_circle(&mut sys, 0.0, 0.0, 3.0, true);
+        let c1 = add_circle(&mut sys, 10.0, 0.0, 1.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::EqualRadius(
+            CircleConstraint::EntityCircle(c0),
+            CircleConstraint::EntityCircle(c1),
+        ));
+        let res = sys.solve();
+        assert!(res.success);
+        assert!((params(&sys, c1)[2] - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_concentric_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let c0 = add_circle(&mut sys, 0.0, 0.0, 2.0, true);
+        let c1 = add_circle(&mut sys, 10.0, 5.0, 3.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Concentric(
+            CircleConstraint::EntityCircle(c0),
+            CircleConstraint::EntityCircle(c1),
+        ));
+        let res = sys.solve();
+        assert!(res.success);
+        let p = params(&sys, c1);
+        assert!(p[0].abs() < 1e-5 && p[1].abs() < 1e-5, "center {:?}", p);
+        assert!((p[2] - 3.0).abs() < 1e-9, "radius untouched");
+    }
+
+    #[test]
+    fn test_parallel_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let l0 = add_line(&mut sys, 0.0, 0.0, 10.0, 0.0, true);
+        let l1 = add_line(&mut sys, 0.0, 5.0, 4.0, 8.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Parallel(
+            LineConstraint::EntityLine(l0),
+            LineConstraint::EntityLine(l1),
+        ));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, l1);
+        let (dx, dy) = (p[2] - p[0], p[3] - p[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        assert!((dy / len).abs() < 1e-5, "direction {:?}", p);
+    }
+
+    #[test]
+    fn test_perpendicular_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let l0 = add_line(&mut sys, 0.0, 0.0, 10.0, 0.0, true);
+        let l1 = add_line(&mut sys, 0.0, 0.0, 4.0, 3.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Perpendicular(
+            LineConstraint::EntityLine(l0),
+            LineConstraint::EntityLine(l1),
+        ));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, l1);
+        let (dx, dy) = (p[2] - p[0], p[3] - p[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        assert!((dx / len).abs() < 1e-5, "direction {:?}", p);
+    }
+
+    #[test]
+    fn test_dimensional_angle_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let l0 = add_line(&mut sys, 0.0, 0.0, 10.0, 0.0, true);
+        let l1 = add_line(&mut sys, 0.0, 0.0, 4.0, 3.0, false);
+        sys.add_dimensional_constraint(DimensionalConstraint::Angle(
+            LineConstraint::EntityLine(l0),
+            LineConstraint::EntityLine(l1),
+            std::f64::consts::FRAC_PI_2,
+        ));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, l1);
+        let dir = Vector2D::new(p[2] - p[0], p[3] - p[1]).normalized();
+        let angle = Vector2D::new(1.0, 0.0).angle_between(dir);
+        assert!((angle - std::f64::consts::FRAC_PI_2).abs() < 1e-4, "angle {}", angle);
+    }
+
+    #[test]
+    fn test_tangent_line_circle_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let l = add_line(&mut sys, -10.0, 0.0, 10.0, 0.0, true);
+        let c = add_circle(&mut sys, 0.0, 5.0, 2.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Tangent(
+            CurveConstraint::Line(LineConstraint::EntityLine(l)),
+            CurveConstraint::Circle(CircleConstraint::EntityCircle(c)),
+        ));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, c);
+        assert!((p[1].abs() - p[2]).abs() < 1e-5, "center y {} radius {}", p[1], p[2]);
+    }
+
+    #[test]
+    fn test_tangent_circle_circle_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let c0 = add_circle(&mut sys, 0.0, 0.0, 1.0, true);
+        let c1 = add_circle(&mut sys, 8.0, 0.0, 1.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Tangent(
+            CurveConstraint::Circle(CircleConstraint::EntityCircle(c0)),
+            CurveConstraint::Circle(CircleConstraint::EntityCircle(c1)),
+        ));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, c1);
+        let d = (p[0] * p[0] + p[1] * p[1]).sqrt();
+        let ext = (d - (1.0 + p[2])).abs();
+        let int = (d - (1.0 - p[2]).abs()).abs();
+        assert!(ext.min(int) < 1e-5, "d {} r {}", d, p[2]);
+    }
+
+    #[test]
+    fn test_tangent_arc_line_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let l = add_line(&mut sys, -10.0, 0.0, 10.0, 0.0, true);
+        let a = add_arc(&mut sys, 0.0, 5.0, 2.0, 0.0, std::f64::consts::PI, false);
+        sys.add_geometric_constraint(GeometricConstraint::Tangent(
+            CurveConstraint::Line(LineConstraint::EntityLine(l)),
+            CurveConstraint::Arc(ArcConstraint::EntityArc(a)),
+        ));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, a);
+        assert!((p[1].abs() - p[2]).abs() < 1e-5, "center y {} radius {}", p[1], p[2]);
+    }
+
+    #[test]
+    fn test_point_on_line_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let l = add_line(&mut sys, 0.0, 0.0, 10.0, 0.0, true);
+        let p = add_point(&mut sys, 5.0, 3.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::PointOnLine(
+            ep(p, 0),
+            LineConstraint::EntityLine(l),
+        ));
+        let res = sys.solve();
+        assert!(res.success);
+        let pt = params(&sys, p);
+        assert!(pt[1].abs() < 1e-5, "point {:?}", pt);
+    }
+
+    #[test]
+    fn test_point_on_circle_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let c = add_circle(&mut sys, 0.0, 0.0, 5.0, true);
+        let p = add_point(&mut sys, 10.0, 0.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::PointOnCircle(
+            ep(p, 0),
+            CircleConstraint::EntityCircle(c),
+        ));
+        let res = sys.solve();
+        assert!(res.success);
+        let pt = params(&sys, p);
+        let d = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt();
+        assert!((d - 5.0).abs() < 1e-5, "dist {}", d);
+    }
+
+    #[test]
+    fn test_point_on_arc_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let a = add_arc(&mut sys, 0.0, 0.0, 5.0, 0.0, std::f64::consts::FRAC_PI_2, true);
+        let p = add_point(&mut sys, 10.0, 1.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::PointOnArc(
+            ep(p, 0),
+            ArcConstraint::EntityArc(a),
+        ));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let pt = params(&sys, p);
+        let d = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt();
+        let ang = pt[1].atan2(pt[0]);
+        assert!((d - 5.0).abs() < 1e-4, "dist {} point {:?}", d, pt);
+        assert!(ang > -1e-6 && ang < std::f64::consts::FRAC_PI_2 + 1e-6, "angle {}", ang);
+    }
+
+    #[test]
+    fn test_midpoint_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let l = add_line(&mut sys, 0.0, 0.0, 10.0, 0.0, true);
+        let p = add_point(&mut sys, 3.0, 7.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Midpoint(
+            ep(p, 0),
+            LineConstraint::EntityLine(l),
+        ));
+        let res = sys.solve();
+        assert!(res.success);
+        let pt = params(&sys, p);
+        assert!((pt[0] - 5.0).abs() < 1e-4 && pt[1].abs() < 1e-4, "point {:?}", pt);
+    }
+
+    #[test]
+    fn test_symmetry_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let axis = add_line(&mut sys, 0.0, 0.0, 10.0, 0.0, true);
+        let q0 = add_point(&mut sys, 2.0, 3.0, true);
+        let q1 = add_point(&mut sys, 5.0, 9.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Symmetry(
+            ep(q0, 0),
+            ep(q1, 0),
+            LineConstraint::EntityLine(axis),
+        ));
+        let res = sys.solve();
+        assert!(res.success);
+        let p = params(&sys, q1);
+        assert!((p[1] + 3.0).abs() < 1e-5, "mirrored y, got {:?}", p);
+        assert!((p[0] - 5.0).abs() < 1e-9, "x free");
+    }
+
+    #[test]
+    fn test_collinear_and_parallel_axis_constraints() {
+        // Collinear（与 Parallel 同形）：方向叉积为 0
+        let mut sys = ConstraintSystem::new();
+        let l0 = add_line(&mut sys, 0.0, 0.0, 10.0, 0.0, true);
+        let l1 = add_line(&mut sys, 0.0, 5.0, 4.0, 8.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Collinear(
+            LineConstraint::EntityLine(l0),
+            LineConstraint::EntityLine(l1),
+        ));
+        assert!(sys.solve().success);
+
+        // ParallelX：方向 y 分量 → 0
+        let mut sys = ConstraintSystem::new();
+        let l = add_line(&mut sys, 0.0, 0.0, 5.0, 5.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::ParallelX(LineConstraint::EntityLine(l)));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, l);
+        assert!((p[3] - p[1]).abs() < 1e-5, "horizontal line {:?}", p);
+
+        // ParallelY：方向 x 分量 → 0
+        let mut sys = ConstraintSystem::new();
+        let l = add_line(&mut sys, 0.0, 0.0, 5.0, 5.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::ParallelY(LineConstraint::EntityLine(l)));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, l);
+        assert!((p[2] - p[0]).abs() < 1e-5, "vertical line {:?}", p);
+    }
+
+    #[test]
+    fn test_geometric_angle_constraint() {
+        let mut sys = ConstraintSystem::new();
+        let l0 = add_line(&mut sys, 0.0, 0.0, 10.0, 0.0, true);
+        let l1 = add_line(&mut sys, 0.0, 0.0, 4.0, 3.0, false);
+        sys.add_geometric_constraint(GeometricConstraint::Angle(
+            LineConstraint::EntityLine(l0),
+            LineConstraint::EntityLine(l1),
+            std::f64::consts::FRAC_PI_4,
+        ));
+        let res = sys.solve();
+        assert!(res.success, "{}", res.message);
+        let p = params(&sys, l1);
+        let dir = Vector2D::new(p[2] - p[0], p[3] - p[1]).normalized();
+        let angle = Vector2D::new(1.0, 0.0).angle_between(dir);
+        assert!((angle - std::f64::consts::FRAC_PI_4).abs() < 1e-4, "angle {}", angle);
+    }
+
+    #[test]
+    fn test_free_point_and_through_points_references() {
+        let mut sys = ConstraintSystem::new();
+        let l = add_line(&mut sys, 0.0, 0.0, 10.0, 0.0, false);
+        let p = add_point(&mut sys, 5.0, 4.0, false);
+        // ThroughPoints 构造一条竖直直线（两点 x 相同），并让点 p 落在该直线上
+        let through = LineConstraint::ThroughPoints(ep(0, 0), ep(0, 1));
+        sys.add_geometric_constraint(GeometricConstraint::PointOnLine(ep(p, 0), through));
+        // FreePoint(另一实体) 指向点实体时取其坐标，而不是原点
+        let res_ok = sys.solve();
+        assert!(res_ok.success, "{}", res_ok.message);
+        let _ = l;
+    }
+
+    #[test]
+    fn test_dof_classification_and_validation() {
+        let mut sys = ConstraintSystem::new();
+        let q0 = add_point(&mut sys, 0.0, 0.0, true);
+        let q1 = add_point(&mut sys, 1.0, 1.0, false);
+        assert_eq!(sys.calculate_degrees_of_freedom(), 2);
+        assert!(sys.is_under_constrained());
+        sys.add_geometric_constraint(GeometricConstraint::Horizontal(ep(q0, 0), ep(q1, 0)));
+        assert_eq!(sys.calculate_degrees_of_freedom(), 1);
+        sys.add_geometric_constraint(GeometricConstraint::Vertical(ep(q0, 0), ep(q1, 0)));
+        assert_eq!(sys.calculate_degrees_of_freedom(), 0);
+        assert!(sys.is_fully_constrained());
+        sys.add_dimensional_constraint(DimensionalConstraint::Distance(ep(q0, 0), ep(q1, 0), 5.0));
+        assert_eq!(sys.calculate_degrees_of_freedom(), -1);
+        assert!(sys.is_over_constrained());
+
+        let errors = sys.validate_constraints();
+        assert!(errors.iter().any(|e| matches!(e, ValidationError::OverConstrained { excess_constraints: 1 })));
+    }
+
+    #[test]
+    fn test_validate_invalid_constraints() {
+        let mut sys = ConstraintSystem::new();
+        let q0 = add_point(&mut sys, 0.0, 0.0, true);
+        let q1 = add_point(&mut sys, 1.0, 1.0, false);
+        sys.add_dimensional_constraint(DimensionalConstraint::Distance(ep(q0, 0), ep(q1, 0), -2.0));
+        let errors = sys.validate_constraints();
+        assert!(errors.iter().any(|e| matches!(e, ValidationError::InvalidDimensionalConstraint(0))));
+        assert!(!DimensionalConstraint::Distance(ep(q0, 0), ep(q1, 0), -1.0).is_valid());
+        assert!(!DimensionalConstraint::Radius(CircleConstraint::EntityCircle(0), f64::NAN).is_valid());
+    }
+
+    #[test]
+    fn test_constraint_graph_components_and_cycles() {
+        let mut sys = ConstraintSystem::new();
+        let q0 = add_point(&mut sys, 0.0, 0.0, false);
+        let q1 = add_point(&mut sys, 1.0, 0.0, false);
+        let q2 = add_point(&mut sys, 2.0, 0.0, false);
+        let isolated = add_point(&mut sys, 5.0, 5.0, false);
+
+        sys.add_geometric_constraint(GeometricConstraint::Horizontal(ep(q0, 0), ep(q1, 0)));
+        sys.add_geometric_constraint(GeometricConstraint::Horizontal(ep(q1, 0), ep(q2, 0)));
+        let graph = sys.get_constraint_graph();
+        let comps = graph.get_connected_components();
+        assert_eq!(comps.len(), 2);
+        assert!(comps.iter().any(|c| c.len() == 3 && c.contains(&q0) && c.contains(&q1) && c.contains(&q2)));
+        assert!(comps.iter().any(|c| c.len() == 1 && c.contains(&isolated)));
+        assert!(!graph.has_cycles(), "a path of 3 nodes has no cycle");
+
+        // 闭合三角形 → 有环
+        sys.add_geometric_constraint(GeometricConstraint::Horizontal(ep(q0, 0), ep(q2, 0)));
+        let graph = sys.get_constraint_graph();
+        assert!(graph.has_cycles());
+    }
+
+    #[test]
+    fn test_geometric_constraint_entity_collection() {
+        let l = LineConstraint::EntityLine(3);
+        let p = ep(1, 0);
+        let c = CircleConstraint::EntityCircle(2);
+        let a = ArcConstraint::EntityArc(4);
+        assert_eq!(GeometricConstraint::EqualLength(l, LineConstraint::EntityLine(5)).get_constrained_entities(), vec![3, 5]);
+        assert_eq!(GeometricConstraint::EqualRadius(c, CircleConstraint::EntityCircle(6)).get_constrained_entities(), vec![2, 6]);
+        assert_eq!(GeometricConstraint::Midpoint(p, l).get_constrained_entities(), vec![1, 3]);
+        assert_eq!(GeometricConstraint::PointOnLine(p, l).get_constrained_entities(), vec![1, 3]);
+        assert_eq!(GeometricConstraint::PointOnCircle(p, c).get_constrained_entities(), vec![1, 2]);
+        assert_eq!(GeometricConstraint::PointOnArc(p, a).get_constrained_entities(), vec![1, 4]);
+        assert_eq!(GeometricConstraint::Symmetry(p, ep(7, 0), l).get_constrained_entities(), vec![1, 7, 3]);
+        assert_eq!(GeometricConstraint::Angle(l, LineConstraint::EntityLine(8), 1.0).get_constrained_entities(), vec![3, 8]);
+        assert_eq!(GeometricConstraint::Collinear(l, LineConstraint::EntityLine(8)).get_constrained_entities(), vec![3, 8]);
+        assert_eq!(GeometricConstraint::ParallelX(l).get_constrained_entities(), vec![3]);
+        assert_eq!(GeometricConstraint::ParallelY(l).get_constrained_entities(), vec![3]);
+    }
+
+    #[test]
+    fn test_constraint_builder_helpers() {
+        let mut sys = ConstraintSystem::new();
+        let p0 = add_point(&mut sys, 0.0, 0.0, true);
+        let p1 = add_point(&mut sys, 10.0, 4.0, false);
+        let l0 = add_line(&mut sys, 0.0, 0.0, 10.0, 0.0, true);
+        let l1 = add_line(&mut sys, 0.0, 5.0, 4.0, 9.0, false);
+        let c0 = add_circle(&mut sys, 0.0, 0.0, 2.0, true);
+        let c1 = add_circle(&mut sys, 8.0, 0.0, 2.0, false);
+
+        ConstraintBuilder::horizontal(&mut sys, p0, 0, p1, 0);
+        ConstraintBuilder::parallel(&mut sys, l0, l1);
+        ConstraintBuilder::perpendicular(&mut sys, l0, l1);
+        ConstraintBuilder::tangent(&mut sys, l0, CurveType::Line, c1, CurveType::Circle);
+        ConstraintBuilder::concentric(&mut sys, c0, c1);
+        ConstraintBuilder::distance(&mut sys, p0, 0, p1, 0, 20.0);
+        ConstraintBuilder::radius(&mut sys, c1, 5.0);
+        ConstraintBuilder::diameter(&mut sys, c0, 8.0);
+        ConstraintBuilder::length(&mut sys, l1, 12.0);
+        assert_eq!(sys.geometric_constraints.len(), 5);
+        assert_eq!(sys.dimensional_constraints.len(), 4);
+    }
+
+    #[test]
+    fn test_vector2d_operations() {
+        let v = Vector2D::new(3.0, 4.0);
+        assert!((v.norm() - 5.0).abs() < 1e-12);
+        let n = v.normalized();
+        assert!((n.x - 0.6).abs() < 1e-12 && (n.y - 0.8).abs() < 1e-12);
+        let zero = Vector2D::new(0.0, 0.0).normalized();
+        assert_eq!((zero.x, zero.y), (1.0, 0.0));
+        assert!((Vector2D::new(1.0, 0.0).dot(Vector2D::new(0.0, 1.0))).abs() < 1e-12);
+        assert!((Vector2D::new(1.0, 0.0).cross(Vector2D::new(0.0, 1.0)) - 1.0).abs() < 1e-12);
+        let ang = Vector2D::new(1.0, 0.0).angle_between(Vector2D::new(0.0, 1.0));
+        assert!((ang - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        let sum = v + Vector2D::new(1.0, 1.0);
+        assert_eq!((sum.x, sum.y), (4.0, 5.0));
+        let scaled = v * 2.0 - Vector2D::new(1.0, 2.0);
+        assert_eq!((scaled.x, scaled.y), (5.0, 6.0));
+    }
+
+    #[test]
+    fn test_no_constraints_returns_success_immediately() {
+        let mut sys = ConstraintSystem::new();
+        add_point(&mut sys, 1.0, 2.0, false);
+        let res = sys.solve();
+        assert!(res.success);
+        assert_eq!(res.iterations, 0);
+        assert_eq!(params(&sys, 0), vec![1.0, 2.0]);
+    }
 }

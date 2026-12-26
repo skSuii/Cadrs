@@ -84,7 +84,7 @@ pub fn intersect_line_line(line1: Line, line2: Line) -> IntersectionResult {
         let ua = ((x4 - x3) * (y1 - y3) - (y4 - y3) * (x1 - x3)) / denom;
         let ub = ((x2 - x1) * (y1 - y3) - (y2 - y1) * (x1 - x3)) / denom;
 
-        if ua >= 0.0 && ua <= 1.0 && ub >= 0.0 && ub <= 1.0 {
+        if (0.0..=1.0).contains(&ua) && (0.0..=1.0).contains(&ub) {
             let point = Point::new(
                 x1 + ua * (x2 - x1),
                 y1 + ua * (y2 - y1),
@@ -139,7 +139,7 @@ pub fn intersect_line_circle(line: Line, circle: Circle) -> IntersectionResult {
         IntersectionResult::None
     } else if discriminant.abs() < 1e-10 {
         let t = -b / (2.0 * a);
-        if t >= 0.0 && t <= 1.0 {
+        if (0.0..=1.0).contains(&t) {
             let point = Point::new(
                 line.start.x + t * dx,
                 line.start.y + t * dy,
@@ -160,14 +160,14 @@ pub fn intersect_line_circle(line: Line, circle: Circle) -> IntersectionResult {
 
         let mut points = Vec::new();
         
-        if t1 >= 0.0 && t1 <= 1.0 {
+        if (0.0..=1.0).contains(&t1) {
             points.push(IntersectionPoint {
                 point: Point::new(line.start.x + t1 * dx, line.start.y + t1 * dy, line.start.z),
                 parameter1: t1,
                 parameter2: 0.0,
             });
         }
-        if t2 >= 0.0 && t2 <= 1.0 {
+        if (0.0..=1.0).contains(&t2) {
             points.push(IntersectionPoint {
                 point: Point::new(line.start.x + t2 * dx, line.start.y + t2 * dy, line.start.z),
                 parameter1: t2,
@@ -400,13 +400,11 @@ fn solve_quartic(coeffs: Vec<f64>) -> Vec<f64> {
     if a0.abs() < 1e-15 {
         solve_cubic(vec![a1, a2, a3, a4])
     } else {
-        let normalized = vec![
-            a4,
+        let normalized = [a4,
             a3,
             a2,
             a1,
-            a0,
-        ];
+            a0];
 
         if normalized[0].abs() < 1e-15 {
             solve_cubic(vec![normalized[1], normalized[2], normalized[3], normalized[4]])
@@ -1007,22 +1005,20 @@ pub fn intersect_ellipse_ellipse(ellipse1: Ellipse, ellipse2: Ellipse) -> Inters
         let angle = i as f64 * angle_step;
         let point = ellipse1.point_at_parameter(angle / (2.0 * std::f64::consts::PI));
 
-        if ellipse2.contains_point(&point) {
-            if !points.iter().any(|p| p.distance_to(&point) < 1e-6) {
+        if ellipse2.contains_point(&point)
+            && !points.iter().any(|p| p.distance_to(&point) < 1e-6) {
                 points.push(point);
             }
-        }
     }
 
     for i in 0..num_samples {
         let angle = i as f64 * angle_step;
         let point = ellipse2.point_at_parameter(angle / (2.0 * std::f64::consts::PI));
 
-        if ellipse1.contains_point(&point) {
-            if !points.iter().any(|p| p.distance_to(&point) < 1e-6) {
+        if ellipse1.contains_point(&point)
+            && !points.iter().any(|p| p.distance_to(&point) < 1e-6) {
                 points.push(point);
             }
-        }
     }
 
     if points.is_empty() {
@@ -1043,8 +1039,8 @@ pub fn intersect_ellipse_ellipse(ellipse1: Ellipse, ellipse2: Ellipse) -> Inters
 
     let intersection_points: Vec<IntersectionPoint> = points
         .into_iter()
-        .enumerate()
-        .map(|(i, point)| {
+        
+        .map(|point| {
             let angle1 = ((point.x - ellipse1.center.x) * (ellipse1.rotation).cos() + (point.y - ellipse1.center.y) * (ellipse1.rotation).sin()) / ellipse1.semi_major;
             let param1 = angle1.atan2(((point.x - ellipse1.center.x) * -(ellipse1.rotation).sin() + (point.y - ellipse1.center.y) * (ellipse1.rotation).cos()) / ellipse1.semi_minor) / (2.0 * std::f64::consts::PI);
             let param2 = ((point.x - ellipse2.center.x) * (ellipse2.rotation).cos() + (point.y - ellipse2.center.y) * (ellipse2.rotation).sin()) / ellipse2.semi_major;
@@ -1078,9 +1074,7 @@ mod tests {
                 assert!((ip.point.x - 0.5).abs() < 1e-10, "X coordinate mismatch");
                 assert!((ip.point.y - 0.0).abs() < 1e-10, "Y coordinate mismatch");
             }
-            _ => {
-                assert!(false, "Expected intersection point, but got no intersection");
-            }
+            _ => panic!("Expected intersection point, but got no intersection"),
         }
     }
 
@@ -1093,9 +1087,7 @@ mod tests {
             IntersectionResult::Points(points) => {
                 assert_eq!(points.len(), 2, "Expected 2 intersection points");
             }
-            _ => {
-                assert!(false, "Expected intersection points, but got none");
-            }
+            _ => panic!("Expected intersection points, but got none"),
         }
     }
 
@@ -1108,9 +1100,7 @@ mod tests {
             IntersectionResult::Points(points) => {
                 assert_eq!(points.len(), 2, "Expected 2 intersection points");
             }
-            _ => {
-                assert!(false, "Expected intersection points, but got none");
-            }
+            _ => panic!("Expected intersection points, but got none"),
         }
     }
 }

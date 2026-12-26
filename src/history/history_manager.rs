@@ -1,8 +1,7 @@
 use serde::{Serialize, Deserialize};
 use std::time::SystemTime;
 use std::collections::HashMap;
-use std::any::{Any, TypeId};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use crate::data_structure::{Document, ObjectId, Entity};
 
 pub trait HistoryListener: Send + Sync {
@@ -71,6 +70,7 @@ impl HistoryEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct UndoRedoState {
     pub can_undo: bool,
     pub can_redo: bool,
@@ -84,22 +84,6 @@ pub struct UndoRedoState {
     pub is_modified: bool,
 }
 
-impl Default for UndoRedoState {
-    fn default() -> Self {
-        Self {
-            can_undo: false,
-            can_redo: false,
-            undo_count: 0,
-            redo_count: 0,
-            current_position: 0,
-            total_entries: 0,
-            in_transaction: false,
-            transaction_name: None,
-            saved_position: None,
-            is_modified: false,
-        }
-    }
-}
 
 impl UndoRedoState {
     pub fn from_manager(manager: &DocumentHistoryManager) -> Self {
@@ -119,6 +103,7 @@ impl UndoRedoState {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct Transaction {
     id: u64,
     name: String,
@@ -220,11 +205,19 @@ impl DocumentHistoryManager {
     }
 
     pub fn record(&mut self, entry: HistoryEntry) {
-        if self.batch_depth > 0 {
+        if self.batch_depth > 0 || !self.transaction_stack.is_empty() {
+            let mut entry = entry;
+            if entry.transaction_id.is_none() {
+                entry.transaction_id = self.transaction_stack.last().copied();
+            }
             self.pending_entries.push(entry);
             return;
         }
 
+        self.push_entry(entry);
+    }
+
+    fn push_entry(&mut self, entry: HistoryEntry) {
         self.entries.truncate(self.current_position);
         self.entries.push(entry.clone());
         self.current_position = self.entries.len();
@@ -232,7 +225,50 @@ impl DocumentHistoryManager {
 
         self.limit_entries();
         self.notify_action(&entry, |listener, e| listener.on_action_executed(e));
-        self.notify_listeners(|listener| {});
+        self.notify_listeners(|_listener| {});
+    }
+
+    /// 把批处理 / 事务期间暂存的条目合并为一条历史记录并提交。
+    fn flush_pending(&mut self, label: Option<String>) {
+        if self.pending_entries.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.pending_entries);
+        let merged = Self::merge_entries(pending, label);
+        self.push_entry(merged);
+    }
+
+    fn merge_entries(entries: Vec<HistoryEntry>, label: Option<String>) -> HistoryEntry {
+        if entries.len() == 1 {
+            let mut entry = entries.into_iter().next().unwrap();
+            if let Some(label) = label {
+                entry.description = label;
+            }
+            entry.transaction_id = None;
+            return entry;
+        }
+
+        let first = &entries[0];
+        let last = entries.last().unwrap();
+        let mut entity_ids: Vec<String> = Vec::new();
+        for entry in &entries {
+            for id in &entry.entity_ids {
+                if !entity_ids.contains(id) {
+                    entity_ids.push(id.clone());
+                }
+            }
+        }
+        let action_type = if entries.iter().all(|e| e.action_type == first.action_type) {
+            first.action_type.clone()
+        } else {
+            "Transaction".to_string()
+        };
+        let description = label
+            .unwrap_or_else(|| format!("{} (+{})", first.description, entries.len() - 1));
+        let mut merged = HistoryEntry::new(action_type, entity_ids, description);
+        merged.before_data = first.before_data.clone();
+        merged.after_data = last.after_data.clone();
+        merged
     }
 
     pub fn begin_transaction(&mut self, name: impl Into<String>) -> u64 {
@@ -254,13 +290,21 @@ impl DocumentHistoryManager {
         }
 
         let transaction_id = self.transaction_stack.pop().unwrap();
-        if let Some(transaction) = self.transactions.iter_mut()
-            .find(|t| t.id == transaction_id)
-            .filter(|t| !t.is_empty())
-        {
+        let transaction_name = self
+            .transactions
+            .iter()
+            .position(|t| t.id == transaction_id)
+            .map(|idx| self.transactions.remove(idx))
+            .map(|t| t.name);
+
+        if let Some(name) = &transaction_name {
             for listener in &self.listeners {
-                listener.on_transaction_completed(&transaction.name, true);
+                listener.on_transaction_completed(name, true);
             }
+        }
+
+        if self.transaction_stack.is_empty() && self.batch_depth == 0 {
+            self.flush_pending(transaction_name);
         }
 
         true
@@ -272,12 +316,19 @@ impl DocumentHistoryManager {
         }
 
         let transaction_id = self.transaction_stack.pop().unwrap();
-        let transaction_name = self.transactions.iter()
-            .find(|t| t.id == transaction_id)
-            .map(|t| t.name.clone());
+        let transaction_name = self
+            .transactions
+            .iter()
+            .position(|t| t.id == transaction_id)
+            .map(|idx| self.transactions.remove(idx))
+            .map(|t| t.name);
 
-        while self.find_last_transaction_entry(transaction_id).is_some() {
-            self.undo();
+        // 该事务尚未提交的暂存条目直接丢弃（事务是原子的）。
+        self.pending_entries
+            .retain(|e| e.transaction_id != Some(transaction_id));
+
+        if self.transaction_stack.is_empty() && self.batch_depth == 0 {
+            self.flush_pending(None);
         }
 
         if let Some(name) = transaction_name {
@@ -287,15 +338,6 @@ impl DocumentHistoryManager {
         }
 
         true
-    }
-
-    fn find_last_transaction_entry(&self, transaction_id: u64) -> Option<usize> {
-        self.entries[..self.current_position]
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, e)| e.transaction_id == Some(transaction_id))
-            .map(|(idx, _)| idx)
     }
 
     pub fn undo(&mut self) -> Option<&HistoryEntry> {
@@ -308,7 +350,7 @@ impl DocumentHistoryManager {
         self.is_modified = true;
 
         self.notify_action(entry, |listener, e| listener.on_undo(e));
-        self.notify_listeners(|listener| {});
+        self.notify_listeners(|_listener| {});
 
         Some(entry)
     }
@@ -323,7 +365,7 @@ impl DocumentHistoryManager {
         self.is_modified = true;
 
         self.notify_action(entry, |listener, e| listener.on_redo(e));
-        self.notify_listeners(|listener| {});
+        self.notify_listeners(|_listener| {});
 
         Some(entry)
     }
@@ -417,14 +459,16 @@ impl DocumentHistoryManager {
         self.current_position = 0;
         self.transactions.clear();
         self.transaction_stack.clear();
+        self.pending_entries.clear();
+        self.batch_depth = 0;
         self.saved_position = Some(0);
         self.is_modified = false;
-        self.notify_listeners(|listener| {});
+        self.notify_listeners(|_listener| {});
     }
 
     pub fn clear_undo_history(&mut self) {
         self.entries.truncate(self.current_position);
-        self.notify_listeners(|listener| {});
+        self.notify_listeners(|_listener| {});
     }
 
     pub fn set_max_entries(&mut self, max: usize) {
@@ -455,9 +499,8 @@ impl DocumentHistoryManager {
     pub fn end_batch(&mut self) {
         if self.batch_depth > 0 {
             self.batch_depth -= 1;
-            let pending = std::mem::take(&mut self.pending_entries);
-            for entry in pending {
-                self.record(entry);
+            if self.batch_depth == 0 && self.transaction_stack.is_empty() {
+                self.flush_pending(None);
             }
         }
     }
@@ -490,7 +533,7 @@ impl DocumentHistoryManager {
     }
 
     pub fn find_entries_by_type(&self, action_type: &str) -> Vec<&HistoryEntry> {
-        self.find_entries(|e| &e.action_type == action_type)
+        self.find_entries(|e| e.action_type == action_type)
     }
 
     pub fn find_entries_by_entity(&self, entity_id: &str) -> Vec<&HistoryEntry> {
@@ -549,7 +592,7 @@ impl DocumentHistoryManager {
         self.entries = entries;
         self.current_position = self.entries.len();
         self.is_modified = true;
-        self.notify_listeners(|listener| {});
+        self.notify_listeners(|_listener| {});
         Ok(())
     }
 
@@ -596,8 +639,8 @@ impl DocumentHistoryManager {
                 "Delete" => {
                     if let Some(before_data) = &entry.before_data {
                         for entity_id_str in &entry.entity_ids {
-                            if let Ok(entity_id) = entity_id_str.parse::<ObjectId>() {
-                                if let Ok(entity) = serde_json::from_slice::<Entity>(&before_data) {
+                            if let Ok(_entity_id) = entity_id_str.parse::<ObjectId>() {
+                                if let Ok(entity) = serde_json::from_slice::<Entity>(before_data) {
                                     doc.add_entity(entity);
                                 }
                             }
@@ -620,8 +663,8 @@ impl DocumentHistoryManager {
                 "Add" => {
                     if let Some(after_data) = &entry.after_data {
                         for entity_id_str in &entry.entity_ids {
-                            if let Ok(entity_id) = entity_id_str.parse::<ObjectId>() {
-                                if let Ok(entity) = serde_json::from_slice::<Entity>(&after_data) {
+                            if let Ok(_entity_id) = entity_id_str.parse::<ObjectId>() {
+                                if let Ok(entity) = serde_json::from_slice::<Entity>(after_data) {
                                     doc.add_entity(entity);
                                 }
                             }

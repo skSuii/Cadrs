@@ -2,6 +2,7 @@ use serde::{Serialize, Deserialize};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum SnapType {
     EndPoint,
     MidPoint,
@@ -16,14 +17,10 @@ pub enum SnapType {
     Parallel,
     Horizontal,
     Vertical,
+    #[default]
     None,
 }
 
-impl Default for SnapType {
-    fn default() -> Self {
-        SnapType::None
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SnapPriority {
@@ -148,7 +145,7 @@ impl SnapCalculator for SnapCalculatorImpl {
     fn calculate_endpoint(&self, entity: &super::super::data_structure::Entity) -> Option<Snapshot> {
         match &entity.geometry {
             super::super::data_structure::EntityGeometry::Line(line) => {
-                Some(Snapshot::new(line.start.clone(), SnapType::EndPoint, entity.id.clone()))
+                Some(Snapshot::new(line.start, SnapType::EndPoint, entity.id.clone()))
             }
             super::super::data_structure::EntityGeometry::Polyline(polyline) => {
                 polyline.vertices.first().map(|first| {
@@ -172,10 +169,10 @@ impl SnapCalculator for SnapCalculatorImpl {
     fn calculate_center(&self, entity: &super::super::data_structure::Entity) -> Option<Snapshot> {
         match &entity.geometry {
             super::super::data_structure::EntityGeometry::Circle(circle) => {
-                Some(Snapshot::new(circle.center.clone(), SnapType::Center, entity.id.clone()))
+                Some(Snapshot::new(circle.center, SnapType::Center, entity.id.clone()))
             }
             super::super::data_structure::EntityGeometry::Arc(arc) => {
-                Some(Snapshot::new(arc.center.clone(), SnapType::Center, entity.id.clone()))
+                Some(Snapshot::new(arc.center, SnapType::Center, entity.id.clone()))
             }
             _ => None,
         }
@@ -212,10 +209,10 @@ impl SnapCalculator for SnapCalculatorImpl {
         };
 
         let result = match (&entity1.geometry, &entity2.geometry) {
-            (EntityGeometry::Line(l1), EntityGeometry::Line(l2)) => intersect_line_line(l1.clone(), l2.clone()),
-            (EntityGeometry::Line(l), EntityGeometry::Circle(c)) => intersect_line_circle(l.clone(), c.clone()),
-            (EntityGeometry::Circle(c), EntityGeometry::Line(l)) => intersect_line_circle(l.clone(), c.clone()),
-            (EntityGeometry::Circle(c1), EntityGeometry::Circle(c2)) => intersect_circle_circle(c1.clone(), c2.clone()),
+            (EntityGeometry::Line(l1), EntityGeometry::Line(l2)) => intersect_line_line(*l1, *l2),
+            (EntityGeometry::Line(l), EntityGeometry::Circle(c)) => intersect_line_circle(*l, *c),
+            (EntityGeometry::Circle(c), EntityGeometry::Line(l)) => intersect_line_circle(*l, *c),
+            (EntityGeometry::Circle(c1), EntityGeometry::Circle(c2)) => intersect_circle_circle(*c1, *c2),
             _ => IntersectionResult::None,
         };
 
@@ -224,7 +221,7 @@ impl SnapCalculator for SnapCalculatorImpl {
                 Some(Snapshot::new(ip.point, SnapType::Intersection, entity1.id.clone()))
             }
             IntersectionResult::Points(points) => points.first().map(|ip| {
-                Snapshot::new(ip.point.clone(), SnapType::Intersection, entity1.id.clone())
+                Snapshot::new(ip.point, SnapType::Intersection, entity1.id.clone())
             }),
             _ => None,
         }
@@ -271,11 +268,11 @@ impl SnapCalculator for SnapCalculatorImpl {
 
     fn calculate_nearest(&self, entity: &super::super::data_structure::Entity, to_point: crate::geometry::Point) -> Option<Snapshot> {
         let position = entity.get_position()?;
-        let distance = position.distance_to(&to_point);
+        let _distance = position.distance_to(&to_point);
         Some(Snapshot::new(position, SnapType::Nearest, entity.id.clone()))
     }
 
-    fn calculate_extension(&self, entity: &super::super::data_structure::Entity, from_point: crate::geometry::Point, extension_distance: f64) -> Option<Snapshot> {
+    fn calculate_extension(&self, entity: &super::super::data_structure::Entity, _from_point: crate::geometry::Point, extension_distance: f64) -> Option<Snapshot> {
         match &entity.geometry {
             super::super::data_structure::EntityGeometry::Line(line) => {
                 let direction = (line.end.to_vector2() - line.start.to_vector2()).normalize();

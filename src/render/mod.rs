@@ -15,6 +15,9 @@ pub mod svg_renderer;
 pub mod render_backend;
 /// 实体细分：曲线离散为折线、提取填充多边形并计算文档包围盒。
 pub mod tessellation;
+/// 显示列表（保留模式渲染）：`Frame` / `FrameOptions` / `Primitive` 与 `build_frame`。
+/// 供应用直接消费的一份屏幕空间图元列表，可同源输出 JSON / SVG / 位图 / `Renderer::paint`。
+pub mod frame;
 
 /// 基于 wgpu 的 GPU 渲染后端，仅在启用 `gpu` feature 时参与编译。
 #[cfg(feature = "gpu")]
@@ -24,6 +27,7 @@ pub use viewport::{Viewport, ViewRect};
 pub use renderer::{Renderer, RenderStyle, LinePattern, RenderBuffer, RenderQueue, EntityRenderer};
 pub use software_renderer::{SoftwareRenderer, SVGRenderer};
 pub use render_backend::{RenderBackend, BackendType, BackendCapabilities, RenderingContext};
+pub use frame::{Frame, FrameOptions, Primitive, PrimitiveRole, MarkerKind, SnapMarker, MarkerShape, build_frame, grip_points, marker_shapes};
 
 #[cfg(feature = "gpu")]
 pub use gpu_renderer::WGPURenderer;

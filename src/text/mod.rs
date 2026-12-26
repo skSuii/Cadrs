@@ -13,6 +13,8 @@ pub mod text;
 pub mod mtext;
 /// 文字样式 [`TextStyle`] 与字体度量 [`FontMetrics`]。
 pub mod text_style;
+/// 系统 TrueType 轮廓回退（笔画字体缺失字符如中文的填充渲染）。
+pub mod outline_font;
 
 pub use text::{Text, TextAlignment, TextVerticalAlignment, TextFormatting, FormattedText, TextBuilder, MText};
 pub use mtext::{MTextParagraph, MTextSymbol, MTextBlock, MTextColumn, MTextWithColumns, MTextFlowDirection, MTextBullet};

@@ -5,10 +5,9 @@
 //! 从而进入统一的渲染、拾取与导出链路。所有坐标均为世界坐标（世界单位与图纸单位一致），
 //! 几何在构造时一次性算出，之后不再随圆或样式变化而自动更新。
 use crate::geometry::{Point, Vector2, Circle, Arc, Line};
-use crate::data_structure::{Entity, EntityType, EntityGeometry};
+use crate::data_structure::{Entity, EntityType};
 use super::linear::{DimensionGeometry, DimensionStyle, DimensionType};
 use serde::{Serialize, Deserialize};
-use std::fmt;
 
 /// 半径或直径标注的完整几何描述。
 /// 由 `new_radial` / `new_diameter` 构造，`is_diameter` 决定 `geometry.measurement` 是半径还是直径；
@@ -150,7 +149,7 @@ impl RadialDimension {
         };
         
         let direction = (p1.to_vector2() - circle.center.to_vector2()).normalize();
-        let opposite_direction = Vector2::new(-direction.x, -direction.y);
+        let _opposite_direction = Vector2::new(-direction.x, -direction.y);
         let offset = style.arrow_size;
         
         let arrow = Point::new(

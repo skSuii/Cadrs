@@ -2,9 +2,10 @@
 //! 按行扫描 HEADER/DATA/ENDSEC 段，把 `#id = TYPE(params);` 形式的实体登记到实体表，
 //! 再按类型名（CARTESIAN_POINT、LINE、CIRCLE、ELLIPSE、B_SPLINE_CURVE 等）转成 `Document` 中的几何实体。
 //! 只读、不写回；单条实体参数不足时退化为占位几何，无法识别的类型直接跳过，都不会让整个导入失败。
-use crate::data_structure::{Document, Block, Layer, Entity, ObjectId, EntityType, EntityGeometry};
-use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline, BSpline, NURBS};
-use std::io::{BufReader, BufRead, Read};
+#![allow(dead_code)]
+use crate::data_structure::{Document, Entity, EntityType, EntityGeometry};
+use crate::geometry::{Point, Line, Arc, Ellipse, BSpline, NURBS};
+use std::io::{BufReader, Read};
 use crate::io::Error;
 use std::collections::HashMap;
 
@@ -169,7 +170,8 @@ impl<'a> STEPParser<'a> {
                 continue;
             }
 
-            if in_entity {
+            if in_entity || line.starts_with('#') {
+                in_entity = true;
                 current_entity_lines.push(line.to_string());
 
                 if line.ends_with(';') {
@@ -338,11 +340,11 @@ impl<'a> STEPParser<'a> {
         Some(entity)
     }
 
-    fn create_axis2_placement_3d(&self, params: &[String]) -> Option<Entity> {
+    fn create_axis2_placement_3d(&self, _params: &[String]) -> Option<Entity> {
         None
     }
 
-    fn create_axis2_placement_2d(&self, params: &[String]) -> Option<Entity> {
+    fn create_axis2_placement_2d(&self, _params: &[String]) -> Option<Entity> {
         None
     }
 
@@ -352,7 +354,7 @@ impl<'a> STEPParser<'a> {
             return Some(Entity::new(EntityType::Line, EntityGeometry::Line(line)));
         }
 
-        let p1_ref = self.resolve_entity_reference(params.get(0)?)?;
+        let p1_ref = self.resolve_entity_reference(params.first()?)?;
         let p2_ref = self.resolve_entity_reference(params.get(1)?)?;
 
         let p1 = self.extract_point(&p1_ref);
@@ -373,7 +375,7 @@ impl<'a> STEPParser<'a> {
             return Some(Entity::new(EntityType::Circle, EntityGeometry::Arc(arc)));
         }
 
-        let placement_ref = self.resolve_entity_reference(params.get(0)?)?;
+        let placement_ref = self.resolve_entity_reference(params.first()?)?;
         let radius = self.get_parameter_as_f64(params, 2).unwrap_or(1.0);
 
         let center = self.extract_axis_placement_center(&placement_ref)
@@ -389,7 +391,7 @@ impl<'a> STEPParser<'a> {
             return Some(Entity::new(EntityType::Ellipse, EntityGeometry::Ellipse(ellipse)));
         }
 
-        let placement_ref = self.resolve_entity_reference(params.get(0)?)?;
+        let placement_ref = self.resolve_entity_reference(params.first()?)?;
         let center = self.extract_axis_placement_center(&placement_ref)
             .unwrap_or(Point::origin());
 
@@ -441,7 +443,7 @@ impl<'a> STEPParser<'a> {
         self.create_line(params)
     }
 
-    fn create_composite_curve(&self, params: &[String]) -> Option<Entity> {
+    fn create_composite_curve(&self, _params: &[String]) -> Option<Entity> {
         None
     }
 
@@ -456,11 +458,11 @@ impl<'a> STEPParser<'a> {
         self.create_b_spline_surface(params)
     }
 
-    fn create_plane(&self, params: &[String]) -> Option<Entity> {
+    fn create_plane(&self, _params: &[String]) -> Option<Entity> {
         None
     }
 
-    fn create_cylindrical_surface(&self, params: &[String]) -> Option<Entity> {
+    fn create_cylindrical_surface(&self, _params: &[String]) -> Option<Entity> {
         let nurbs = NURBS::from_points(vec![Point::origin()], 3);
         Some(Entity::new(EntityType::NURBS, EntityGeometry::NURBS(nurbs)))
     }
@@ -538,7 +540,7 @@ impl<'a> STEPParser<'a> {
         Ok(())
     }
 
-    fn get_document(mut self) -> Document {
+    fn get_document(self) -> Document {
         let mut doc = Document::new("Imported from STEP".to_string());
 
         for entity in &self.entities {
@@ -618,7 +620,7 @@ impl crate::io::Importer for STEPImporter {
         let mut reader = BufReader::new(file);
         reader.read_to_string(&mut content).map_err(|e| Error::Io(e.to_string()))?;
 
-        self.parse_file(&content).map_err(|e| Error::ParseError(e))
+        self.parse_file(&content).map_err(Error::ParseError)
     }
 
     fn import_from_bytes(&self, data: &[u8], extension: &str) -> Result<Document, Error> {
@@ -627,7 +629,7 @@ impl crate::io::Importer for STEPImporter {
         }
 
         let content = String::from_utf8_lossy(data);
-        self.parse_file(&content).map_err(|e| Error::ParseError(e))
+        self.parse_file(&content).map_err(Error::ParseError)
     }
 }
 

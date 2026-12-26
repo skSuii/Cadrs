@@ -2,7 +2,9 @@ use serde::{Serialize, Deserialize};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum TextAlignment {
+    #[default]
     Left,
     Center,
     Right,
@@ -20,24 +22,16 @@ pub enum TextAlignment {
     MiddleOfField,
 }
 
-impl Default for TextAlignment {
-    fn default() -> Self {
-        TextAlignment::Left
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum TextVerticalAlignment {
     Top,
     Middle,
+    #[default]
     Bottom,
 }
 
-impl Default for TextVerticalAlignment {
-    fn default() -> Self {
-        TextVerticalAlignment::Bottom
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TextStyle {
@@ -171,6 +165,7 @@ pub enum TextJustification {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct TextFormatting {
     pub bold: bool,
     pub italic: bool,
@@ -180,18 +175,6 @@ pub struct TextFormatting {
     pub font_name: Option<String>,
 }
 
-impl Default for TextFormatting {
-    fn default() -> Self {
-        Self {
-            bold: false,
-            italic: false,
-            underline: false,
-            color: None,
-            font_size: None,
-            font_name: None,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FormattedText {

@@ -4,10 +4,9 @@
 //! `DimensionStyle`，并可经 `From` 转换为 `Entity`，从而进入统一的渲染、拾取与导出链路。
 //! 所有坐标均为世界坐标，测量值是线性长度（`from_baseline` 生成时为相对基准原点的坐标差）。
 use crate::geometry::{Point, Vector2, Line};
-use crate::data_structure::{Entity, EntityType, EntityGeometry};
+use crate::data_structure::{Entity, EntityType};
 use super::linear::{DimensionGeometry, DimensionStyle, DimensionType};
 use serde::{Serialize, Deserialize};
-use std::fmt;
 
 /// 单条坐标标注：记录被标注的特征点、引出点与标注方向。
 /// 由 `new_x` / `new_y` / `new_horizontal` / `new_vertical` 构造，或用 `from_baseline` 按基准原点批量生成；
@@ -67,7 +66,7 @@ impl OrdinateDimension {
         geometry.actual_measurement = geometry.measurement;
         geometry.update_text();
         
-        let direction = (leader_point.to_vector2() - feature_point.to_vector2()).normalize();
+        let _direction = (leader_point.to_vector2() - feature_point.to_vector2()).normalize();
         
         let dimension_line = Line::new(feature_point, leader_point);
         
@@ -103,7 +102,7 @@ impl OrdinateDimension {
         geometry.actual_measurement = geometry.measurement;
         geometry.update_text();
         
-        let direction = (leader_point.to_vector2() - feature_point.to_vector2()).normalize();
+        let _direction = (leader_point.to_vector2() - feature_point.to_vector2()).normalize();
         
         let dimension_line = Line::new(feature_point, leader_point);
         

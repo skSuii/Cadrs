@@ -42,4 +42,4 @@ pub use io::{FormatRegistry, UnifiedDataExchange, ImportOptions, ExportOptions};
 pub use io::{LengthUnit, LayerMappingMode, EntityFilter, CoordinateSystem};
 pub use step_exporter::{STEPExporter, STEPVersion};
 pub use iges_exporter::{IGESExporter, IGESVersion};
-pub use raster::RasterFormat;
+pub use raster::{RasterFormat, RasterOptions};

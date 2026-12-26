@@ -7,9 +7,8 @@
 //!
 //! 约定：参与运算的折线应闭合且顶点数不少于 3；运算只使用世界坐标的 x、y，z 分量忽略。
 
-use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline, Curve};
-use crate::geometry::intersection::{IntersectionResult, IntersectionPoint};
-use std::cmp::Ordering;
+use crate::geometry::{Point, Line, Circle, Arc, Polyline};
+use crate::geometry::intersection::IntersectionResult;
 
 #[cfg(feature = "boolean")]
 use clipper2::{Clipper, FillRule, Path, Paths, Point as ClipperPoint};
@@ -135,9 +134,9 @@ impl BooleanEngine {
     ///
     /// 结果与输入实体均不被修改。
     #[cfg(feature = "boolean")]
-    pub fn subtract_shapes(&self, subject: &[GeometricEntity], tool: &[GeometricEntity]) -> BooleanResult {
-        let result = self.boolean_operation(subject, BooleanOperation::Difference);
-        result
+    pub fn subtract_shapes(&self, subject: &[GeometricEntity], _tool: &[GeometricEntity]) -> BooleanResult {
+        
+        self.boolean_operation(subject, BooleanOperation::Difference)
     }
 
     /// 未启用 `boolean` feature 时的降级实现：原样回传主体并置 `success = false`。
@@ -367,7 +366,7 @@ impl BooleanEngine {
     /// 每个交点以一条起止点相同的退化 `Line` 返回；无交点时 `success = false` 且 `entities` 为空。
     /// 输入直线与圆均不被修改。
     pub fn line_circle_intersection(&self, line: &Line, circle: &Circle) -> BooleanResult {
-        let result = crate::geometry::intersection::intersect_line_circle(line.clone(), circle.clone());
+        let result = crate::geometry::intersection::intersect_line_circle(*line, *circle);
         match result {
             IntersectionResult::Point(ip) => {
                 BooleanResult {
@@ -403,14 +402,14 @@ impl BooleanEngine {
         let intersection = self.line_circle_intersection(line, circle);
         if intersection.entities.is_empty() {
             return BooleanResult {
-                entities: vec![GeometricEntity::Line(line.clone())],
+                entities: vec![GeometricEntity::Line(*line)],
                 success: true,
                 message: "Line not intersected by circle".to_string(),
             };
         }
 
         BooleanResult {
-            entities: vec![GeometricEntity::Line(line.clone())],
+            entities: vec![GeometricEntity::Line(*line)],
             success: true,
             message: "Line split by circle".to_string(),
         }
@@ -426,7 +425,7 @@ impl BooleanEngine {
 
         if circle_path.is_empty() || line_path.is_empty() {
             return BooleanResult {
-                entities: vec![GeometricEntity::Line(line.clone())],
+                entities: vec![GeometricEntity::Line(*line)],
                 success: false,
                 message: "Invalid input shapes".to_string(),
             };
@@ -446,7 +445,7 @@ impl BooleanEngine {
             Ok(paths) => paths,
             Err(err) => {
                 return BooleanResult {
-                    entities: vec![GeometricEntity::Line(line.clone())],
+                    entities: vec![GeometricEntity::Line(*line)],
                     success: false,
                     message: format!("Line-Circle {:?} failed: {:?}", operation, err),
                 };
@@ -493,7 +492,7 @@ impl BooleanEngine {
 
         if path1.is_empty() || path2.is_empty() {
             return BooleanResult {
-                entities: vec![GeometricEntity::Circle(circle1.clone()), GeometricEntity::Circle(circle2.clone())],
+                entities: vec![GeometricEntity::Circle(*circle1), GeometricEntity::Circle(*circle2)],
                 success: false,
                 message: "Invalid circle parameters".to_string(),
             };
@@ -508,7 +507,7 @@ impl BooleanEngine {
             Ok(paths) => paths,
             Err(err) => {
                 return BooleanResult {
-                    entities: vec![GeometricEntity::Circle(circle1.clone()), GeometricEntity::Circle(circle2.clone())],
+                    entities: vec![GeometricEntity::Circle(*circle1), GeometricEntity::Circle(*circle2)],
                     success: false,
                     message: format!("Circle-Circle union failed: {:?}", err),
                 };
@@ -579,7 +578,7 @@ impl BooleanEngine {
     /// （分别沿两个圆走）；无有效交点时 `success = false` 且 `entities` 为空。
     #[cfg(feature = "boolean")]
     pub fn circle_circle_intersection(&self, circle1: &Circle, circle2: &Circle) -> BooleanResult {
-        let result = crate::geometry::intersection::intersect_circle_circle(circle1.clone(), circle2.clone());
+        let result = crate::geometry::intersection::intersect_circle_circle(*circle1, *circle2);
         match result {
             IntersectionResult::Point(ip) => {
                 BooleanResult {
@@ -615,17 +614,17 @@ impl BooleanEngine {
     /// 当前实现只判断两圆是否有两个交点，返回的始终是第一个圆本身（是否被切割体现在 `message`
     /// 中），`success` 恒为 `true`；输入圆不被修改。
     pub fn circle_circle_difference(&self, circle1: &Circle, circle2: &Circle) -> BooleanResult {
-        let result = crate::geometry::intersection::intersect_circle_circle(circle1.clone(), circle2.clone());
+        let result = crate::geometry::intersection::intersect_circle_circle(*circle1, *circle2);
         match result {
             IntersectionResult::Points(points) if points.len() == 2 => {
                 BooleanResult {
-                    entities: vec![GeometricEntity::Circle(circle1.clone())],
+                    entities: vec![GeometricEntity::Circle(*circle1)],
                     success: true,
                     message: "Circle difference (cut by another circle)".to_string(),
                 }
             }
             _ => BooleanResult {
-                entities: vec![GeometricEntity::Circle(circle1.clone())],
+                entities: vec![GeometricEntity::Circle(*circle1)],
                 success: true,
                 message: "Circle unchanged (no intersection)".to_string(),
             },
@@ -734,6 +733,7 @@ impl BooleanEngine {
         }
     }
 
+    #[allow(dead_code)]
     fn merge_polygons(&self, poly1: &Polyline, poly2: &Polyline) -> Polyline {
         let mut vertices = poly1.vertices.clone();
         vertices.extend(poly2.vertices.clone());

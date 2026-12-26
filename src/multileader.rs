@@ -12,23 +12,22 @@ use std::fmt;
 
 /// 引线的几何类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum LeaderType {
     /// 直线段引线：相邻顶点之间用直线连接。
+    #[default]
     Straight,
     /// 样条曲线引线：顶点作为样条控制点。
     Spline,
 }
 
-impl Default for LeaderType {
-    fn default() -> Self {
-        LeaderType::Straight
-    }
-}
 
 /// 内容相对引线末端的附着位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum LeaderAttachmentType {
     /// 内容顶部与引线末端对齐。
+    #[default]
     AttachmentTop,
     /// 内容垂直中部与引线末端对齐。
     AttachmentMiddle,
@@ -36,29 +35,21 @@ pub enum LeaderAttachmentType {
     AttachmentBottom,
 }
 
-impl Default for LeaderAttachmentType {
-    fn default() -> Self {
-        LeaderAttachmentType::AttachmentTop
-    }
-}
 
 /// 引线分支方向标记。
 ///
 /// 仅作数据保存：`Multileader::rebuild_leaders` 目前不读取该值，狗腿线恒按
 /// `branch_angle / 2`（弧度）偏移生成。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum LeaderBranchType {
     /// 向左分支。
+    #[default]
     Left,
     /// 向右分支。
     Right,
 }
 
-impl Default for LeaderBranchType {
-    fn default() -> Self {
-        LeaderBranchType::Left
-    }
-}
 
 /// 一条引线：按顺序排列的顶点折线及缓存的末段方向角。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -241,6 +232,7 @@ impl Arrowhead {
 
 /// 箭头形状。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ArrowheadType {
     /// 无箭头。
     None,
@@ -257,6 +249,7 @@ pub enum ArrowheadType {
     /// 闭合（未填充）箭头。
     ArrowClosed,
     /// 闭合填充箭头，默认值。
+    #[default]
     ArrowClosedFilled,
     /// 短斜线标记。
     Tick,
@@ -288,11 +281,6 @@ pub enum ArrowheadType {
     User,
 }
 
-impl Default for ArrowheadType {
-    fn default() -> Self {
-        ArrowheadType::ArrowClosedFilled
-    }
-}
 
 impl ArrowheadType {
     /// 返回箭头形状的英文显示名，如 `"Closed Filled"`、`"Open 90"`。
@@ -847,8 +835,10 @@ pub struct MultileaderStyle {
 
 /// 多重引线内容类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ContentType {
     /// 多行文字。
+    #[default]
     MText,
     /// 块参照。
     Block,
@@ -856,16 +846,13 @@ pub enum ContentType {
     CopyContent,
 }
 
-impl Default for ContentType {
-    fn default() -> Self {
-        ContentType::MText
-    }
-}
 
 /// 文字相对引线的附着位置（比 `LeaderAttachmentType` 划分更细）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum TextAttachment {
     /// 附着的顶部。
+    #[default]
     TopOfTop,
     /// 附着顶部的中间。
     MiddleOfTop,
@@ -881,11 +868,6 @@ pub enum TextAttachment {
     AttachmentBottom,
 }
 
-impl Default for TextAttachment {
-    fn default() -> Self {
-        TextAttachment::TopOfTop
-    }
-}
 
 impl Default for MultileaderStyle {
     fn default() -> Self {
@@ -1302,7 +1284,7 @@ mod tests {
         assert!(manager.add_style(style));
         assert!(manager.get_style("Custom").is_some());
 
-        assert_eq!(manager.set_style("Custom"), true);
+        assert!(manager.set_style("Custom"));
         assert_eq!(manager.current_style(), "Custom");
     }
 

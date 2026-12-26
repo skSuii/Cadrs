@@ -1,10 +1,10 @@
 use serde::{Serialize, Deserialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::fmt;
 use std::time::SystemTime;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum SheetCategory {
     Architectural,
     Structural,
@@ -12,15 +12,11 @@ pub enum SheetCategory {
     Electrical,
     Plumbing,
     Civil,
+    #[default]
     General,
     Custom(String),
 }
 
-impl Default for SheetCategory {
-    fn default() -> Self {
-        SheetCategory::General
-    }
-}
 
 impl SheetCategory {
     pub fn name(&self) -> &str {
@@ -51,7 +47,9 @@ impl SheetCategory {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum SheetStatus {
+    #[default]
     NotStarted,
     InProgress,
     ForReview,
@@ -61,11 +59,6 @@ pub enum SheetStatus {
     Void,
 }
 
-impl Default for SheetStatus {
-    fn default() -> Self {
-        SheetStatus::NotStarted
-    }
-}
 
 impl SheetStatus {
     pub fn name(&self) -> &str {
@@ -411,30 +404,24 @@ impl SheetAnnotation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum AnnotationType {
+    #[default]
     Note,
     Issue,
     Revision,
     Approval,
 }
 
-impl Default for AnnotationType {
-    fn default() -> Self {
-        AnnotationType::Note
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum AttachmentPoint {
+    #[default]
     WorldCoordinateSystem,
     CurrentUcs,
 }
 
-impl Default for AttachmentPoint {
-    fn default() -> Self {
-        AttachmentPoint::WorldCoordinateSystem
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SheetSubset {
@@ -976,7 +963,7 @@ impl ResourceFile {
             .unwrap_or_else(|| path.to_string());
         self.file_type = self.file_path.extension()
             .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| String::new());
+            .unwrap_or_default();
         self
     }
 }
@@ -1051,7 +1038,9 @@ impl CalloutBlock {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum CalloutType {
+    #[default]
     Detail,
     Section,
     Elevation,
@@ -1059,11 +1048,6 @@ pub enum CalloutType {
     View,
 }
 
-impl Default for CalloutType {
-    fn default() -> Self {
-        CalloutType::Detail
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RevisionTable {
@@ -1137,6 +1121,7 @@ impl RevisionEntry {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct SheetSetManager {
     sheet_sets: HashMap<String, SheetSet>,
     active_sheet_set: Option<String>,
@@ -1384,7 +1369,7 @@ mod tests {
     #[test]
     fn test_sheet_set_add_sheet() {
         let mut sheet_set = SheetSet::new();
-        let sheet = sheet_set.create_sheet("A-101", "Floor Plan");
+        let _sheet = sheet_set.create_sheet("A-101", "Floor Plan");
 
         assert_eq!(sheet_set.sheet_count(), 1);
         assert!(sheet_set.find_sheet_by_number("A-101").is_some());
@@ -1405,13 +1390,14 @@ mod tests {
     #[test]
     fn test_sheet_set_move_sheet() {
         let mut sheet_set = SheetSet::new();
-        sheet_set.create_sheet("A-101", "Sheet 1");
-        sheet_set.create_sheet("A-102", "Sheet 2");
-        sheet_set.create_sheet("A-103", "Sheet 3");
+        let id1 = sheet_set.create_sheet("A-101", "Sheet 1").id.clone();
+        let id2 = sheet_set.create_sheet("A-102", "Sheet 2").id.clone();
+        let id3 = sheet_set.create_sheet("A-103", "Sheet 3").id.clone();
 
-        assert_eq!(sheet_set.sheet_order[0], "A-101");
-        sheet_set.move_sheet("A-101", 2);
-        assert_eq!(sheet_set.sheet_order[2], "A-101");
+        assert_eq!(sheet_set.sheet_order[0], id1);
+        assert!(sheet_set.move_sheet("A-101", 2));
+        assert_eq!(sheet_set.sheet_order[2], id1);
+        assert_eq!(sheet_set.sheet_order, vec![id2, id3, id1]);
     }
 
     #[test]
@@ -1419,13 +1405,12 @@ mod tests {
         let mut sheet_set = SheetSet::new();
         sheet_set.create_sheet("A-101", "Floor Plan");
 
-        let new_id = sheet_set.duplicate_sheet("A-101", "A-101-COPY").unwrap();
+        let _new_id = sheet_set.duplicate_sheet("A-101", "A-101-COPY").unwrap();
 
         assert_eq!(sheet_set.sheet_count(), 2);
         assert!(sheet_set.find_sheet_by_number("A-101-COPY").is_some());
     }
 
-    #[test]
     #[test]
     fn test_sheet_search() {
         let mut sheet_set = SheetSet::new();
@@ -1558,11 +1543,12 @@ mod tests {
     #[test]
     fn test_sheet_set_reorder() {
         let mut sheet_set = SheetSet::new();
-        sheet_set.create_sheet("A-101", "Sheet 1");
-        sheet_set.create_sheet("A-102", "Sheet 2");
+        let id1 = sheet_set.create_sheet("A-101", "Sheet 1").id.clone();
+        let id2 = sheet_set.create_sheet("A-102", "Sheet 2").id.clone();
 
         let order = ["A-102", "A-101"];
         assert!(sheet_set.reorder_sheets(&order));
-        assert_eq!(sheet_set.sheet_order[0], "A-102");
+        assert_eq!(sheet_set.sheet_order[0], id2);
+        assert_eq!(sheet_set.sheet_order[1], id1);
     }
 }

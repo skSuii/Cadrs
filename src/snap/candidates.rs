@@ -13,12 +13,14 @@ use super::snap_point::SnapType;
 
 /// 枚举单个实体的捕捉候选点（世界坐标）及其捕捉类型。
 ///
-/// 直线给出两个端点与中点，圆、椭圆给出圆心，圆弧给出圆心与两个端点，多段线给出首尾顶点；
-/// 其它几何类型返回空向量。结果不去重，也不按屏幕距离过滤。
+/// 点实体给出节点，直线给出两个端点与中点，圆、椭圆给出圆心，圆弧给出圆心与两个端点，
+/// 多段线给出首尾端点（端点）与中间顶点（节点）；其它几何类型返回空向量。
+/// 结果不去重，也不按屏幕距离过滤。
 pub fn snap_candidates(entity: &Entity) -> Vec<(Point, SnapType)> {
     let mut out = Vec::new();
     let mut push = |p: Point, kind: SnapType| out.push((p, kind));
     match entity.geometry() {
+        EntityGeometry::Point(p) => push(*p, SnapType::Node),
         EntityGeometry::Line(l) => {
             push(l.start, SnapType::EndPoint);
             push(l.end, SnapType::EndPoint);
@@ -38,6 +40,10 @@ pub fn snap_candidates(entity: &Entity) -> Vec<(Point, SnapType)> {
             if let (Some(f), Some(l)) = (p.vertices.first(), p.vertices.last()) {
                 push(Point::new2d(f.x, f.y), SnapType::EndPoint);
                 push(Point::new2d(l.x, l.y), SnapType::EndPoint);
+            }
+            // 中间顶点作为节点候选
+            for v in p.vertices.iter().skip(1).take(p.vertices.len().saturating_sub(2)) {
+                push(Point::new2d(v.x, v.y), SnapType::Node);
             }
         }
         _ => {}

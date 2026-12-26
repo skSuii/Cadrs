@@ -241,6 +241,7 @@ impl RotateTool {
     }
 }
 
+#[allow(dead_code)]
 pub struct ScaleTool {
     base_point: crate::geometry::Point,
     scale_factor: f64,

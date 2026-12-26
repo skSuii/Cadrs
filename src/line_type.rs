@@ -2,6 +2,7 @@ use serde::{Serialize, Deserialize};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum Lineweight {
     W0 = 0,
     W5 = 5,
@@ -38,21 +39,17 @@ pub enum Lineweight {
     W250 = 250,
     W280 = 280,
     W310 = 310,
+    #[default]
     Default = -1,
     ByLayer = -2,
     ByBlock = -3,
 }
 
-impl Default for Lineweight {
-    fn default() -> Self {
-        Lineweight::Default
-    }
-}
 
 impl Lineweight {
     #[inline]
     pub fn from_mm(mm: f64) -> Self {
-        match mm.round() as i32 {
+        match (mm * 100.0).round() as i32 {
             0 => Lineweight::W0,
             5 => Lineweight::W5,
             9 => Lineweight::W9,
@@ -245,16 +242,13 @@ impl LinetypePattern {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum LinetypeAlignment {
+    #[default]
     FillText,
     TextFill,
 }
 
-impl Default for LinetypeAlignment {
-    fn default() -> Self {
-        LinetypeAlignment::FillText
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Linetype {

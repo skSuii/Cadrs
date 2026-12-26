@@ -320,8 +320,10 @@ impl Default for ImportOptions {
 /// 图纸长度单位，用于在导入导出时标定文件中的坐标含义。
 /// 变体本身不携带换算系数，调用者需按业务约定自行换算到内部单位。
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Default)]
 pub enum LengthUnit {
     /// 毫米。
+    #[default]
     Millimeter,
     /// 厘米。
     Centimeter,
@@ -339,11 +341,6 @@ pub enum LengthUnit {
     Mile,
 }
 
-impl Default for LengthUnit {
-    fn default() -> Self {
-        LengthUnit::Millimeter
-    }
-}
 
 /// 导入时源文件图层与目标文档图层的对应策略。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -452,14 +449,14 @@ impl UnifiedDataExchange {
     /// 创建数据交换入口，内部使用空的格式注册表和默认导入选项。
     /// 返回的实例尚未注册任何格式，需先调用 [`UnifiedDataExchange::register_importer`] / [`UnifiedDataExchange::register_exporter`] 才能导入导出。
     pub fn new() -> Self {
-        let mut registry = FormatRegistry::new();
+        let registry = FormatRegistry::new();
         
-        let mut exchange = Self {
+        
+        
+        Self {
             registry,
             default_options: ImportOptions::default(),
-        };
-        
-        exchange
+        }
     }
     
     /// 按文件扩展名导入磁盘文件，返回新的文档。
@@ -468,7 +465,7 @@ impl UnifiedDataExchange {
     /// 返回解析得到的文档；无对应导入器或解析失败时返回 [`Error`]。
     /// 注意：选项目前仅决定是否使用默认值，尚未下传给导入器。
     pub fn import_file(&self, filename: &str, options: Option<ImportOptions>) -> Result<Document, Error> {
-        let options = options.unwrap_or(self.default_options.clone());
+        let _options = options.unwrap_or(self.default_options.clone());
         
         let path = PathBuf::from(filename);
         let ext = path.extension()
@@ -487,7 +484,7 @@ impl UnifiedDataExchange {
     /// - `options`：本次导入的配置，传 `None` 时使用默认选项。
     /// 返回解析得到的文档；无可匹配导入器或数据非法时返回 [`Error`]。
     pub fn import_from_data(&self, data: &[u8], extension: &str, options: Option<ImportOptions>) -> Result<Document, Error> {
-        let options = options.unwrap_or(self.default_options.clone());
+        let _options = options.unwrap_or(self.default_options.clone());
         
         let importer = self.registry.get_importer(extension)
             .ok_or_else(|| Error::UnsupportedFormat(format!("No importer for '{}'", extension)))?;
@@ -500,7 +497,7 @@ impl UnifiedDataExchange {
     /// - `filename`：目标路径，扩展名决定使用哪个导出器；缺少扩展名时返回 [`Error::UnsupportedFormat`]。
     /// - `options`：导出配置，当前实现尚未下传给导出器。
     /// 成功返回 `()`；无对应导出器或写盘失败时返回 [`Error`]。
-    pub fn export_file(&self, doc: &Document, filename: &str, options: Option<ExportOptions>) -> Result<(), Error> {
+    pub fn export_file(&self, doc: &Document, filename: &str, _options: Option<ExportOptions>) -> Result<(), Error> {
         let path = PathBuf::from(filename);
         let ext = path.extension()
             .and_then(|e| e.to_str())
@@ -517,7 +514,7 @@ impl UnifiedDataExchange {
     /// - `extension`：目标格式提示，用于选择导出器，可带前导点。
     /// - `options`：导出配置，当前实现尚未下传给导出器。
     /// 返回完整的文件内容字节；无对应导出器时返回 [`Error`]。
-    pub fn export_to_data(&self, doc: &Document, extension: &str, options: Option<ExportOptions>) -> Result<Vec<u8>, Error> {
+    pub fn export_to_data(&self, doc: &Document, extension: &str, _options: Option<ExportOptions>) -> Result<Vec<u8>, Error> {
         let exporter = self.registry.get_exporter(extension)
             .ok_or_else(|| Error::UnsupportedFormat(format!("No exporter for '{}'", extension)))?;
         
@@ -634,12 +631,12 @@ mod tests {
 
     #[test]
     fn test_supported_formats() {
-        assert!(SUPPORTED_FORMATS.len() > 0);
+        assert!(!SUPPORTED_FORMATS.is_empty());
     }
 
     #[test]
     fn test_format_registry() {
-        let mut registry = FormatRegistry::new();
+        let registry = FormatRegistry::new();
         assert!(registry.supported_import_extensions().is_empty());
         assert!(registry.supported_export_extensions().is_empty());
     }

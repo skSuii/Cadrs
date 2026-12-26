@@ -1,5 +1,4 @@
 use serde::{Serialize, Deserialize};
-use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::fmt;
 
@@ -362,21 +361,13 @@ impl GroupManager {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct GroupProxy {
     pub group_name: String,
     pub member_index: usize,
     pub object_id: super::data_structure::ObjectId,
 }
 
-impl Default for GroupProxy {
-    fn default() -> Self {
-        Self {
-            group_name: String::new(),
-            member_index: 0,
-            object_id: super::data_structure::ObjectId::default(),
-        }
-    }
-}
 
 impl GroupProxy {
     #[inline]
@@ -460,8 +451,8 @@ mod tests {
         let id1 = ObjectId::new();
         let id2 = ObjectId::new();
 
-        manager.create_from_selection(Some("Group1"), &[id1.clone()]);
-        manager.create_from_selection(Some("Group2"), &[id2.clone()]);
+        manager.create_from_selection(Some("Group1"), std::slice::from_ref(&id1));
+        manager.create_from_selection(Some("Group2"), std::slice::from_ref(&id2));
 
         assert_eq!(manager.find_group(&id1), Some("Group1"));
         assert_eq!(manager.find_group(&id2), Some("Group2"));

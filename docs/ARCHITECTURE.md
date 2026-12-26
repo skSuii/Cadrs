@@ -107,7 +107,7 @@ flowchart TB
 
 | Layer | Responsibility | Modules |
 |-------|----------------|---------|
-| Application & Extension | Host-facing entry points: plugin registration/execution, command dispatch, undo history, performance utilities | `api`, `command`, `history`, `performance` |
+| Application & Extension | Application-facing entry points: plugin registration/execution, command dispatch, undo history, performance utilities | `api`, `command`, `history`, `performance` |
 | Interaction & Editing | Turn user input into selection and document edits: selection, snapping, grips, transform tools, grid/ortho, layer management, linetypes, groups | `selection`, `snap`, `grip_editor`, `edit`, `grid`, `layer`, `line_type`, `group` |
 | Annotation Objects | Standalone annotation/comment data models and generators, convertible to `Entity` or draw commands | `dimension`, `text`, `geometric_tolerance`, `hatch`, `multileader`, `welding_symbol`, `surface_texture`, `block_attribute`, `dynamic_block`, `parameter` |
 | Core Model | Document model, geometric primitives and algorithms, math facilities, constraint solving, spatial indexing, measurement | `data_structure`, `geometry`, `math`, `constraint`, `spatial`, `measurement` |
@@ -524,7 +524,7 @@ flowchart LR
 
 ## 8. Command, Undo & Transaction Sequence
 
-The `command` module provides the `Command` trait, `CommandRegistry`, `CommandManager`, and `CommandHistory`; the `history` module provides the standalone `HistoryManager`, `DocumentHistoryManager`, and `OpHistory`. `CommandManager` does not record history automatically; undo information is recorded by command implementations or the host.
+The `command` module provides the `Command` trait, `CommandRegistry`, `CommandManager`, and `CommandHistory`; the `history` module provides the standalone `HistoryManager`, `DocumentHistoryManager`, and `OpHistory`. `CommandManager` does not record history automatically; undo information is recorded by command implementations or the application.
 
 ```mermaid
 sequenceDiagram

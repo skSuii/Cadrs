@@ -2,11 +2,12 @@
 //! 输出为「ISO-10303-21 头 + DATA 段 + 结束标记」的完整文本，实体编号从 `#1` 起按写入顺序递增；
 //! 点、线、圆、圆弧、椭圆、B 样条与折线会被写成对应的几何记录（折线按相邻顶点拆成多段 LINE），
 //! 其余几何（NURBS、文本、标注、填充等）只写出一行占位 `ENTITY` 记录。
-use crate::data_structure::{Document, Entity, ObjectId, EntityType, EntityGeometry, Layer};
-use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline, BSpline, NURBS, Curve};
+#![allow(dead_code)]
+use crate::data_structure::{Document, Entity, EntityGeometry};
+use crate::geometry::{Point, Line, Arc, Ellipse, Polyline, BSpline, NURBS};
 use std::io::{Write, BufWriter};
 use std::fs::File;
-use crate::io::{Exporter, Error, ExportOptions};
+use crate::io::{Exporter, Error};
 
 /// STEP 应用协议（AP）版本标记。
 #[derive(Debug, Clone, PartialEq)]
@@ -59,7 +60,7 @@ impl STEPExporter {
         header.push_str("ISO-10303-21;\n");
         header.push_str("HEADER;\n");
 
-        header.push_str(&format!("FILE_DESCRIPTION(('CAD SDK STEP Export'),'2;1');\n"));
+        header.push_str("FILE_DESCRIPTION(('CAD SDK STEP Export'),'2;1');\n");
         header.push_str(&format!("FILE_NAME('{}','{}',(),('CAD SDK'));",
             doc.name(),
             chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S")));
@@ -136,7 +137,7 @@ impl STEPExporter {
         let control_points = bspline.control_points();
         let knot_vector = bspline.knots();
 
-        let control_points_str = control_points.iter()
+        let _control_points_str = control_points.iter()
             .map(|p| {
                 let pt_id = self.write_point(p);
                 format!("({})", pt_id)
@@ -144,7 +145,7 @@ impl STEPExporter {
             .collect::<Vec<_>>()
             .join(",");
 
-        let knots_str = knot_vector.iter()
+        let _knots_str = knot_vector.iter()
             .map(|k| format!("{}", k))
             .collect::<Vec<_>>()
             .join(",");
@@ -161,7 +162,7 @@ impl STEPExporter {
     }
 
     fn write_polyline(&mut self, polyline: &Polyline) -> String {
-        let id = self.generate_entity_id();
+        let _id = self.generate_entity_id();
         let vertices = polyline.vertices();
 
         if vertices.len() < 2 {
@@ -290,12 +291,12 @@ impl STEPExporter {
     /// assert!(text.contains("ISO-10303-21"));
     /// ```
     pub fn export_to_string(&self, doc: &Document) -> Result<String, String> {
-        let mut exporter = STEPExporter::new();
+        let _exporter = STEPExporter::new();
 
         let mut content = String::new();
         content.push_str("ISO-10303-21;\n");
         content.push_str("HEADER;\n");
-        content.push_str(&format!("FILE_DESCRIPTION(('CAD SDK Export'),'2;1');\n"));
+        content.push_str("FILE_DESCRIPTION(('CAD SDK Export'),'2;1');\n");
         content.push_str(&format!("FILE_NAME('{}','{}',(),('CAD SDK'));",
             doc.name(),
             chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S")));
@@ -317,7 +318,7 @@ impl STEPExporter {
                     content.push_str(&format!("{} = CARTESIAN_POINT('Point_{}',{});\n",
                         id, entity_id, coords));
                 },
-                EntityGeometry::Line(l) => {
+                EntityGeometry::Line(_l) => {
                     let p1 = format!("#{}", entity_counter);
                     entity_counter += 1;
                     let p2 = format!("#{}", entity_counter);
@@ -366,6 +367,7 @@ impl STEPExporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data_structure::EntityType;
     use crate::geometry::Point;
 
     #[test]

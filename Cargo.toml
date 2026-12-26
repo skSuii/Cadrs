@@ -1,18 +1,61 @@
 [package]
 name = "Cadrs"
-version = "0.1.2"
+version = "2026.0.1226"
 edition = "2021"
-description = "Cadsdk for rust"
-authors = ["Cadrs"]
-license = "Apache-2.0"
-repository = "https://github.com/Sh1Art/Cadrs"
+description = "A 2D CAD library written in Rust: geometry, constraints, DXF/SVG/raster IO, display frames, C ABI and a JSON CLI for agents"
+authors = ["skSuii"]
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/sksuii/cadrs"
+keywords = ["cad", "2d", "geometry", "dxf", "svg"]
+categories = ["graphics", "science::geometry", "command-line-utilities"]
 
 [lib]
 name = "cadrs"
-crate-type = ["lib", "cdylib", "staticlib"]
+crate-type = ["lib", "staticlib"]
+
+[[bin]]
+name = "cadrs"
+path = "src/bin/cadrs/main.rs"
+required-features = ["cli"]
+
+[[example]]
+name = "quickstart"
+path = "examples/01_quickstart.rs"
+
+[[example]]
+name = "dxf_roundtrip"
+path = "examples/02_dxf_roundtrip.rs"
+
+[[example]]
+name = "render_png"
+path = "examples/03_render_png.rs"
+
+[[example]]
+name = "constraint_solve"
+path = "examples/04_constraint_solve.rs"
+
+[[example]]
+name = "host_frame"
+path = "examples/05_host_frame.rs"
 
 [features]
-default = ["geometry", "math", "data_structure", "io", "render"]
+# 默认 = 除 gpu 外全部开启（constraint / boolean / nurbs / ellipse / polyline / ffi / cli）。
+default = [
+    "geometry",
+    "math",
+    "data_structure",
+    "io",
+    "render",
+    "constraint",
+    "boolean",
+    "nurbs",
+    "ellipse",
+    "polyline",
+    "ffi",
+    "cli",
+]
+# 以下 5 个为空名字，仅为兼容旧版 feature 名保留；实际功能始终编译。
 geometry = []
 math = []
 data_structure = []
@@ -20,55 +63,43 @@ io = []
 render = []
 api = []
 performance = []
-boolean = []
+# 真正参与 cfg 门控的特性：
+boolean = ["dep:clipper2"]
 constraint = []
-gpu = ["wgpu"]
 nurbs = []
 polyline = []
 ellipse = []
+ffi = []
+cli = ["dep:clap"]
+gpu = ["dep:wgpu"]
 
 [dependencies]
 num-traits = "0.2"
-num-derive = "0.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "1.0"
 uuid = { version = "1.0", features = ["serde", "v4"] }
 rand = "0.8"
-parking_lot = "0.12"
-rayon = "1.5"
-ahash = "0.7"
 chrono = { version = "0.4", features = ["serde"] }
 quick-xml = { version = "0.36", features = ["serialize"] }
 getrandom = { version = "0.2", features = ["js"] }
-
-[dependencies.rstar]
-version = "0.12"
+bytemuck = "1.0"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+clap = { version = "4", features = ["derive"], optional = true }
 
 [dependencies.clipper2]
 version = "0.5"
+optional = true
 
 [dependencies.wgpu]
 version = "23"
 optional = true
 features = ["spirv"]
 
-[dependencies.nalgebra]
-version = "0.33"
-
-[dependencies.bytemuck]
-version = "1.0"
-
 [dependencies.image]
 version = "0.25"
 default-features = false
 features = ["png", "jpeg", "bmp", "webp"]
 
-[dependencies.lopdf]
-version = "0.33"
-
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = ["console", "ImageData", "HtmlCanvasElement", "CanvasRenderingContext2d"] }
-
-[dev-dependencies]
-criterion = "0.5"

@@ -9,17 +9,22 @@
 //! 不直接操作 Document，实体 id 由调用方与文档中的 Entity 自行对应。坐标为世界坐标，长度为无单位数值，角度一律用弧度。
 
 use serde::{Serialize, Deserialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::f64::consts::PI;
+
+/// 多约束求解器（ConstraintSystem，18 种几何约束 + 尺寸约束的迭代求解）。
+pub mod constraint_solver;
 
 /// 几何约束的种类。
 ///
 /// 每个变体对应一种残差度量；求解时按种类选择评估与修正方式，
 /// 因而决定了约束需要几个实体（见 `GeometricSolver::validate_constraint`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum GeometricConstraint {
     /// 重合：两实体位置相同，残差为两点距离；也是 `Default` 的取值。
+    #[default]
     Coincident,
     /// 垂直：两实体方向成 90°，残差为夹角与 π/2 之差的绝对值。
     Perpendicular,
@@ -45,11 +50,6 @@ pub enum GeometricConstraint {
     Fix,
 }
 
-impl Default for GeometricConstraint {
-    fn default() -> Self {
-        GeometricConstraint::Coincident
-    }
-}
 
 impl GeometricConstraint {
     /// 返回约束的显示名（英文），供界面标签使用；等长、等半径名称中带空格。
@@ -390,7 +390,7 @@ impl GeometricSolver {
     fn evaluate_perpendicular(&self, constraint: &ConstraintEntity) -> f64 {
         if let (Some(first), Some(second)) = (
             self.get_entity_direction(&constraint.first_entity),
-            self.get_entity_direction(&constraint.second_entity.as_ref().unwrap()),
+            self.get_entity_direction(constraint.second_entity.as_ref().unwrap()),
         ) {
             let dot = first.x * second.x + first.y * second.y;
             let angle = dot.abs().acos();
@@ -404,7 +404,7 @@ impl GeometricSolver {
     fn evaluate_parallel(&self, constraint: &ConstraintEntity) -> f64 {
         if let (Some(first), Some(second)) = (
             self.get_entity_direction(&constraint.first_entity),
-            self.get_entity_direction(&constraint.second_entity.as_ref().unwrap()),
+            self.get_entity_direction(constraint.second_entity.as_ref().unwrap()),
         ) {
             let dot = first.x * second.x + first.y * second.y;
             let angle = dot.abs().acos();
@@ -417,14 +417,14 @@ impl GeometricSolver {
     fn evaluate_tangent(&self, constraint: &ConstraintEntity) -> f64 {
         if let (Some(first), Some(second)) = (
             self.get_entity_direction(&constraint.first_entity),
-            self.get_entity_direction(&constraint.second_entity.as_ref().unwrap()),
+            self.get_entity_direction(constraint.second_entity.as_ref().unwrap()),
         ) {
             let center1 = self.get_entity_center(&constraint.first_entity);
-            let center2 = self.get_entity_center(&constraint.second_entity.as_ref().unwrap());
+            let center2 = self.get_entity_center(constraint.second_entity.as_ref().unwrap());
 
             if let (Some(c1), Some(c2)) = (center1, center2) {
                 let point1 = self.get_entity_closest_point(&constraint.first_entity, &c2);
-                let point2 = self.get_entity_closest_point(&constraint.second_entity.as_ref().unwrap(), &c1);
+                let point2 = self.get_entity_closest_point(constraint.second_entity.as_ref().unwrap(), &c1);
 
                 point1.distance_to(&point2)
             } else {
@@ -909,6 +909,6 @@ mod tests {
 
         solver.solve();
 
-        assert!(solver.state.free_dof >= 0);
+        let _ = solver.state.free_dof;
     }
 }

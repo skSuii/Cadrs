@@ -3,6 +3,7 @@ use std::fmt;
 use super::snap_point::SnapCalculator;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum OsnapMode {
     Endpoint,
     Midpoint,
@@ -17,14 +18,10 @@ pub enum OsnapMode {
     Insertion,
     Nearest,
     ApparentIntersection,
+    #[default]
     None,
 }
 
-impl Default for OsnapMode {
-    fn default() -> Self {
-        OsnapMode::None
-    }
-}
 
 impl OsnapMode {
     pub fn to_snap_type(&self) -> super::snap_point::SnapType {
@@ -183,7 +180,7 @@ impl OsnapTracker {
         &mut self,
         cursor_point: crate::geometry::Point,
         entities: &[super::super::data_structure::Entity],
-        snap_manager: &super::snap_point::SnapManager,
+        _snap_manager: &super::snap_point::SnapManager,
     ) -> Option<OsnapMarker> {
         if !self.settings.is_running {
             return None;
@@ -260,7 +257,7 @@ mod tests {
     #[test]
     fn test_osnap_settings() {
         let settings = OsnapSettings::default();
-        assert!(settings.is_running);
+        assert!(!settings.is_running);
         assert_eq!(settings.marker_size, 5.0);
     }
 

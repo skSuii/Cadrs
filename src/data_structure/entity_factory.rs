@@ -51,7 +51,7 @@ pub fn clone_with_new_id(e: &Entity) -> Entity {
     n.layer_id = e.layer_id.clone();
     n.properties = e.properties.clone();
     n.visibility = e.visibility;
-    n.transform = e.transform.clone();
+    n.transform = e.transform;
     n
 }
 
@@ -154,20 +154,21 @@ pub fn make_solid(points: &[Point], color: (u8, u8, u8)) -> Option<Entity> {
     }))
 }
 
-/// 闭合边界的实心填充（Hatch 实体，SOLID 图案）
-///
-/// 按顶点顺序生成首尾相接的直线边并自动闭合，生成单条外部边界（`is_outer = true`）、
-/// `solid_fill = true`、`associativity = false` 的填充：边界后续变动不会自动更新填充。
-///
-/// - `boundary`：边界顶点，按顺序连线，首尾自动闭合，不需要重复首点；
-/// - `color`：填充颜色的 RGB 分量。
+/// 由顶点环构造一条闭合折线填充边界（`Line` 边首尾相接）。
+/// - `boundary`：边界顶点（≥3，不需要重复首点）；
+/// - `boundary_type`：边界语义（外边界 [`BoundaryType::External`] 或孔洞 [`BoundaryType::Hole`]）；
+/// - `is_outer`：是否最外层边界。
 ///
 /// 顶点少于 3 个时返回 [`None`]。
-pub fn make_hatch(boundary: &[Point], color: (u8, u8, u8)) -> Option<Entity> {
+pub fn make_hatch_boundary(
+    boundary: &[Point],
+    boundary_type: super::BoundaryType,
+    is_outer: bool,
+) -> Option<super::HatchBoundary> {
+    use super::{EdgeType, HatchBoundary, HatchEdge};
     if boundary.len() < 3 {
         return None;
     }
-    use super::{BoundaryType, EdgeType, HatchBoundary, HatchEdge};
     let edges: Vec<HatchEdge> = boundary
         .windows(2)
         .map(|w| HatchEdge {
@@ -191,18 +192,33 @@ pub fn make_hatch(boundary: &[Point], color: (u8, u8, u8)) -> Option<Entity> {
             bulge: None,
         }))
         .collect();
+    Some(HatchBoundary {
+        boundary_type,
+        edges,
+        is_outer,
+        is_polyline: true,
+    })
+}
+
+/// 闭合边界的实心填充（Hatch 实体，SOLID 图案）
+///
+/// 按顶点顺序生成首尾相接的直线边并自动闭合，生成单条外部边界（`is_outer = true`）、
+/// `solid_fill = true`、`associativity = false` 的填充：边界后续变动不会自动更新填充。
+///
+/// - `boundary`：边界顶点，按顺序连线，首尾自动闭合，不需要重复首点；
+/// - `color`：填充颜色的 RGB 分量。
+///
+/// 顶点少于 3 个时返回 [`None`]。
+pub fn make_hatch(boundary: &[Point], color: (u8, u8, u8)) -> Option<Entity> {
+    use super::BoundaryType;
+    let ring = make_hatch_boundary(boundary, BoundaryType::External, true)?;
     Some(make_entity(EntityGeometry::Hatch {
         pattern_name: "SOLID".to_string(),
         pattern_scale: 1.0,
         pattern_angle: 0.0,
         solid_fill: true,
         fill_color: color,
-        boundary_paths: vec![HatchBoundary {
-            boundary_type: BoundaryType::External,
-            edges,
-            is_outer: true,
-            is_polyline: true,
-        }],
+        boundary_paths: vec![ring],
         associativity: false,
     }))
 }

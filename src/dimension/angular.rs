@@ -8,10 +8,9 @@
 //! [`AngularUnit`] 负责把弧度值格式化为度、度分秒、百分度或弧度文本。
 
 use crate::geometry::{Point, Vector2, Arc, Line};
-use crate::data_structure::{Entity, EntityType, EntityGeometry};
+use crate::data_structure::{Entity, EntityType};
 use super::linear::{DimensionGeometry, DimensionStyle, DimensionType};
 use serde::{Serialize, Deserialize};
-use std::fmt;
 
 /// 角度标注：同时保存可直接绘制的圆弧、尺寸界线与文字位置，测量值为弧度。
 ///
@@ -136,7 +135,7 @@ impl AngularDimension {
         let mut geometry = DimensionGeometry::new(DimensionType::Angular, style.clone());
         geometry.definition_points = vec![center, p1, p2];
         
-        let radius = center.distance_to(&p1).max(center.distance_to(&p2));
+        let _radius = center.distance_to(&p1).max(center.distance_to(&p2));
         let v1 = (p1 - center).to_vector2();
         let v2 = (p2 - center).to_vector2();
         let angle1 = v1.angle();
@@ -380,8 +379,10 @@ impl From<ArcLengthDimension> for Entity {
 
 /// 角度的显示单位，决定 [`AngularUnit::format_angle`] 的输出形式，默认按度显示。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum AngularUnit {
     /// 十进制度，形如 45.00°。
+    #[default]
     Degrees,
     /// 度分秒，形如 45°30'0"。
     DegreesMinutesSeconds,
@@ -391,11 +392,6 @@ pub enum AngularUnit {
     Radians,
 }
 
-impl Default for AngularUnit {
-    fn default() -> Self {
-        AngularUnit::Degrees
-    }
-}
 
 impl AngularUnit {
     /// 把弧度值格式化为当前单位的文本，供标注文字显示。

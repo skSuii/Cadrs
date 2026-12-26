@@ -47,7 +47,7 @@ fn dimension_of(entity: &Entity) -> (DimensionType, f64, String, Point, Point, P
             def_point_3,
             ..
         } => (
-            dim_type.clone(),
+            *dim_type,
             *measurement,
             text.clone(),
             *definition_point,

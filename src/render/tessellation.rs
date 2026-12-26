@@ -4,7 +4,7 @@
 
 use crate::data_structure::{Document, Entity, EntityGeometry};
 use crate::dimension::strokes;
-use crate::geometry::{Arc, BSpline, Circle, Ellipse, NURBS, Point, Polyline};
+use crate::geometry::{Arc, BSpline, Ellipse, NURBS, Point};
 
 // ---------------- 细分 ----------------
 
@@ -76,6 +76,7 @@ pub fn nurbs_points(n: &NURBS, samples: usize) -> Vec<Point> {
 /// 标注与文字实体转为图形笔画（文字为矢量笔画），因此也能参与捕捉与导出。
 pub fn geometry_polylines(geometry: &EntityGeometry) -> Vec<(Vec<Point>, bool)> {
     match geometry {
+        EntityGeometry::Point(p) => vec![(vec![*p], false)],
         EntityGeometry::Line(l) => vec![(vec![l.start, l.end], false)],
         EntityGeometry::Circle(c) => vec![(circle_points(c.center, c.radius, 72), true)],
         EntityGeometry::Arc(a) => vec![(arc_points(a, arc_segments(a)), false)],
@@ -103,8 +104,19 @@ pub fn geometry_polylines(geometry: &EntityGeometry) -> Vec<(Vec<Point>, bool)> 
             position,
             height,
             rotation,
+            width_factor,
+            style,
             ..
-        } => strokes::text_strokes(content, *position, *height, *rotation),
+        } => strokes::text_strokes_styled(
+            content,
+            *position,
+            *height,
+            *rotation,
+            *width_factor,
+            style.alignment,
+            style.italic,
+            style.underline,
+        ),
         _ => Vec::new(),
     }
 }
@@ -139,10 +151,10 @@ pub fn geometry_fills(geometry: &EntityGeometry) -> Vec<(Vec<Point>, (u8, u8, u8
             }
             boundary_paths
                 .iter()
-                .filter(|bp| bp.is_polyline)
+                .filter(|bp| bp.is_polyline && !matches!(bp.boundary_type, crate::data_structure::BoundaryType::Hole))
                 .filter_map(|bp| {
                     let pts: Vec<Point> = bp.edges.iter().map(|e| e.start_point).collect();
-                    (pts.len() >= 3).then(|| (pts, *fill_color))
+                    (pts.len() >= 3).then_some((pts, *fill_color))
                 })
                 .collect()
         }
@@ -154,6 +166,221 @@ pub fn geometry_fills(geometry: &EntityGeometry) -> Vec<(Vec<Point>, (u8, u8, u8
 /// 等价于对 `entity.geometry()` 调用 `geometry_fills`，不做任何缓存或状态修改。
 pub fn entity_fills(entity: &Entity) -> Vec<(Vec<Point>, (u8, u8, u8))> {
     geometry_fills(entity.geometry())
+}
+
+// ---------------- 多环填充（实心填充 / 文字轮廓 / 标注箭头） ----------------
+
+/// 实体几何的多环填充形状（世界坐标）：`(rings, color_override)`。
+/// `rings[0]` 为外轮廓，其余环为孔洞或附加轮廓（例如字形内轮廓），统一按偶奇规则填充；
+/// `color_override` 为 `None` 时由调用方用实体墨色着色。
+///
+/// 支持：Solid、实心 Hatch（自带颜色）、Text 中系统字体轮廓渲染的字符（中文等，
+/// 用墨色）、Dimension 的实心箭头（用墨色）。
+pub fn geometry_fill_rings(geometry: &EntityGeometry) -> Vec<(Vec<Vec<Point>>, Option<(u8, u8, u8)>)> {
+    match geometry {
+        EntityGeometry::Solid { points, color } => {
+            if points.len() >= 3 {
+                vec![(vec![points.to_vec()], Some(*color))]
+            } else {
+                Vec::new()
+            }
+        }
+        EntityGeometry::Hatch { solid_fill, fill_color, boundary_paths, .. } => {
+            if !*solid_fill {
+                return Vec::new();
+            }
+            // 实心填充把所有边界环（外边界 + 孔洞）合并为一个多环形状，按偶奇规则渲染，
+            // 这样 `holes` 能在实心填充中真正挖空。
+            let rings: Vec<Vec<Point>> = boundary_paths
+                .iter()
+                .filter(|bp| bp.is_polyline)
+                .map(|bp| bp.edges.iter().map(|e| e.start_point).collect::<Vec<_>>())
+                .filter(|r| r.len() >= 3)
+                .collect();
+            if rings.is_empty() {
+                Vec::new()
+            } else {
+                vec![(rings, Some(*fill_color))]
+            }
+        }
+        EntityGeometry::Text { content, position, height, rotation, width_factor, style, .. } => {
+            if !(*height > 0.0) {
+                return Vec::new();
+            }
+            strokes::text_fills_styled(
+                content,
+                *position,
+                *height,
+                *rotation,
+                *width_factor,
+                style.alignment,
+                style.italic,
+            )
+            .into_iter()
+            .map(|rings| (rings, None))
+            .collect()
+        }
+        EntityGeometry::Dimension { .. } => {
+            let mut out: Vec<(Vec<Vec<Point>>, Option<(u8, u8, u8)>)> = strokes::arrow_fills(geometry)
+                .into_iter()
+                .map(|tri| (vec![tri], None))
+                .collect();
+            out.extend(strokes::dimension_text_fills(geometry).into_iter().map(|rings| (rings, None)));
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+// ---------------- 图案填充（非实心 Hatch） ----------------
+
+/// 把一族等距平行线裁剪到边界环集合内（偶奇规则，天然支持孔洞）。
+/// `angle_rad` 为线方向角（弧度），`spacing` 为世界单位间距，`budget` 为剩余线段数预算。
+fn clip_pattern_family(rings: &[Vec<Point>], angle_rad: f64, spacing: f64, budget: &mut usize) -> Vec<(Vec<Point>, bool)> {
+    let (s, c) = angle_rad.sin_cos();
+    let d = [c, s];
+    let n = [-s, c];
+    // 逐环预计算：法向投影区间 [cmin,cmax] 与每条非水平边在 (c,t) 坐标系下的端点。
+    // 扫描线只访问跨越该线的环，避免对成百上千个孔环做全量边相交测试。
+    struct RingPre {
+        cmin: f64,
+        cmax: f64,
+        edges: Vec<(f64, f64, f64, f64)>,
+    }
+    let mut pre: Vec<RingPre> = Vec::with_capacity(rings.len());
+    let mut cmin = f64::INFINITY;
+    let mut cmax = f64::NEG_INFINITY;
+    for ring in rings {
+        let nr = ring.len();
+        if nr < 3 {
+            continue;
+        }
+        let mut cs: Vec<f64> = Vec::with_capacity(nr);
+        let mut ts: Vec<f64> = Vec::with_capacity(nr);
+        let mut rmin = f64::INFINITY;
+        let mut rmax = f64::NEG_INFINITY;
+        for p in ring {
+            let cv = p.x * n[0] + p.y * n[1];
+            let tv = p.x * d[0] + p.y * d[1];
+            rmin = rmin.min(cv);
+            rmax = rmax.max(cv);
+            cs.push(cv);
+            ts.push(tv);
+        }
+        let mut edges = Vec::with_capacity(nr);
+        for i in 0..nr {
+            let j = (i + 1) % nr;
+            let (c1, c2) = (cs[i], cs[j]);
+            if c1 == c2 {
+                continue;
+            }
+            edges.push((c1, c2, ts[i], ts[j]));
+        }
+        cmin = cmin.min(rmin);
+        cmax = cmax.max(rmax);
+        pre.push(RingPre { cmin: rmin, cmax: rmax, edges });
+    }
+    if !cmin.is_finite() || !cmax.is_finite() {
+        return Vec::new();
+    }
+    let span = cmax - cmin;
+    if span <= 1e-12 {
+        return Vec::new();
+    }
+    // 间距过小（图案过密）时自动放大到每族最多 3000 条线，避免拖垮渲染
+    let spacing = spacing.max(span / 3000.0);
+    let k0 = (cmin / spacing).floor() as i64;
+    let k1 = (cmax / spacing).ceil() as i64;
+    let mut out = Vec::new();
+    for k in k0..=k1 {
+        if *budget == 0 {
+            break;
+        }
+        let cv = k as f64 * spacing;
+        let mut ts: Vec<f64> = Vec::new();
+        for rp in &pre {
+            if cv < rp.cmin || cv > rp.cmax {
+                continue;
+            }
+            for &(c1, c2, t1, t2) in &rp.edges {
+                if (c1 <= cv && c2 > cv) || (c2 <= cv && c1 > cv) {
+                    let f = (cv - c1) / (c2 - c1);
+                    ts.push(t1 + f * (t2 - t1));
+                }
+            }
+        }
+        ts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mut i = 0;
+        while i + 1 < ts.len() {
+            if ts[i + 1] - ts[i] > 1e-9 && *budget > 0 {
+                let p1 = Point::new2d(d[0] * ts[i] + n[0] * cv, d[1] * ts[i] + n[1] * cv);
+                let p2 = Point::new2d(d[0] * ts[i + 1] + n[0] * cv, d[1] * ts[i + 1] + n[1] * cv);
+                out.push((vec![p1, p2], false));
+                *budget -= 1;
+            }
+            i += 2;
+        }
+    }
+    out
+}
+
+/// 非实心图案填充（Hatch）的图案线（世界坐标线段折线）。
+///
+/// 图案名从 [`crate::hatch::hatch::PatternLibrary`] 查找（ANSI31/ANSI32/ANSI37/GRID/CROSS/
+/// ISO01… 等）；另接受别名 `LINE`/`HORIZONTAL`（水平线）与 `VERTICAL`（竖线）。未知图案名
+/// 回退为 45° 等距斜线。线的间距乘以实体的 `pattern_scale`，方向叠加 `pattern_angle`。
+/// 边界路径按偶奇规则裁剪（支持多环/孔洞）；实心填充返回空。
+pub fn geometry_hatch_patterns(geometry: &EntityGeometry) -> Vec<(Vec<Point>, bool)> {
+    let EntityGeometry::Hatch { pattern_name, pattern_scale, pattern_angle, solid_fill, boundary_paths, .. } = geometry else {
+        return Vec::new();
+    };
+    if *solid_fill {
+        return Vec::new();
+    }
+    let rings: Vec<Vec<Point>> = boundary_paths
+        .iter()
+        .filter(|bp| bp.is_polyline)
+        .map(|bp| bp.edges.iter().map(|e| e.start_point).collect::<Vec<_>>())
+        .filter(|r| r.len() >= 3)
+        .collect();
+    if rings.is_empty() {
+        return Vec::new();
+    }
+    let scale = if pattern_scale.is_finite() && *pattern_scale > 0.0 { *pattern_scale } else { 1.0 };
+    let base_rot = if pattern_angle.is_finite() { pattern_angle.to_degrees() } else { 0.0 };
+    let key = pattern_name.trim().to_ascii_uppercase();
+    let lib = crate::hatch::hatch::PatternLibrary;
+    let mut families: Vec<(f64, f64)> = Vec::new();
+    match key.as_str() {
+        "LINE" | "HORIZONTAL" | "HORIZ" => families.push((0.0, 3.0 * scale)),
+        "VERTICAL" | "VERT" => families.push((90.0, 3.0 * scale)),
+        _ => {
+            if let Some(pat) = lib.get_pattern(&key) {
+                for line in &pat.lines {
+                    families.push((line.angle, line.spacing.max(1e-6) * scale));
+                }
+                if pat.double && pat.lines.len() == 1 {
+                    for line in &pat.lines {
+                        families.push((line.angle + 90.0, line.spacing.max(1e-6) * scale));
+                    }
+                }
+            }
+        }
+    }
+    if families.is_empty() {
+        // 未知图案：45° 斜线（同 ANSI31 的基本效果）
+        families.push((45.0, 3.0 * scale));
+    }
+    let mut budget = 20000usize;
+    let mut out = Vec::new();
+    for (angle_deg, spacing) in families {
+        let angle = (angle_deg + base_rot).to_radians();
+        out.extend(clip_pattern_family(&rings, angle, spacing, &mut budget));
+        if budget == 0 {
+            break;
+        }
+    }
+    out
 }
 
 // ---------------- 包围盒 ----------------
@@ -175,12 +402,252 @@ pub fn document_bbox(doc: &Document) -> Option<(Point, Point)> {
         }
     };
     for entity in doc.entities().values() {
-        for (pts, _) in entity_polylines(entity) {
+        for (pts, _) in entity_polylines_in(doc, entity) {
             acc(pts);
         }
-        for (pts, _) in entity_fills(entity) {
+        for (pts, _) in entity_fills_in(doc, entity) {
             acc(pts);
         }
     }
     result
 }
+
+// ---------------- 块参照展开 ----------------
+
+/// 块参照的最大嵌套展开深度，防止循环引用导致无限递归。
+pub const MAX_BLOCK_DEPTH: usize = 8;
+
+/// 按块名在文档中查找块定义。
+pub fn find_block<'a>(doc: &'a Document, name: &str) -> Option<&'a crate::data_structure::Block> {
+    doc.blocks().values().find(|b| b.name() == name)
+}
+
+/// 块参照实例的变换参数（`position` 为实例插入点）。
+#[derive(Clone, Copy)]
+struct BlockRefXform<'a> {
+    block_name: &'a str,
+    position: Point,
+    scale_x: f64,
+    scale_y: f64,
+    rotation: f64,
+    column_count: u32,
+    row_count: u32,
+    column_spacing: f64,
+    row_spacing: f64,
+}
+
+impl<'a> BlockRefXform<'a> {
+    fn from_geometry(g: &'a EntityGeometry) -> Option<Self> {
+        match g {
+            EntityGeometry::BlockRef {
+                block_name,
+                position,
+                scale_x,
+                scale_y,
+                rotation,
+                column_count,
+                row_count,
+                column_spacing,
+                row_spacing,
+                ..
+            } => Some(Self {
+                block_name,
+                position: *position,
+                scale_x: *scale_x,
+                scale_y: *scale_y,
+                rotation: *rotation,
+                column_count: *column_count,
+                row_count: *row_count,
+                column_spacing: *column_spacing,
+                row_spacing: *row_spacing,
+            }),
+            _ => None,
+        }
+    }
+
+    /// 第 `(col, row)` 个实例的插入点（阵列偏移直接叠加）。
+    fn instance_position(&self, col: u32, row: u32) -> Point {
+        Point::new2d(self.position.x + col as f64 * self.column_spacing, self.position.y + row as f64 * self.row_spacing)
+    }
+}
+
+/// 块内点（相对块基点）→ 世界坐标：先缩放、再旋转、最后平移到插入点。
+fn block_point_tf(origin: Point, x: &BlockRefXform, pos: Point, p: Point) -> Point {
+    let (s, c) = x.rotation.sin_cos();
+    let lx = (p.x - origin.x) * x.scale_x;
+    let ly = (p.y - origin.y) * x.scale_y;
+    Point::new2d(pos.x + lx * c - ly * s, pos.y + lx * s + ly * c)
+}
+
+fn expand_block_polylines(doc: &Document, x: &BlockRefXform, pos: Point, depth: usize) -> Vec<(Vec<Point>, bool)> {
+    if depth >= MAX_BLOCK_DEPTH {
+        return Vec::new();
+    }
+    let Some(block) = find_block(doc, x.block_name) else { return Vec::new() };
+    let origin = block.origin();
+    let mut out = Vec::new();
+    for e in block.get_entities() {
+        for (pts, closed) in entity_polylines_inner(doc, e, depth + 1) {
+            out.push((pts.into_iter().map(|p| block_point_tf(origin, x, pos, p)).collect(), closed));
+        }
+    }
+    out
+}
+
+fn expand_block_fills(doc: &Document, x: &BlockRefXform, pos: Point, depth: usize) -> Vec<(Vec<Point>, (u8, u8, u8))> {
+    if depth >= MAX_BLOCK_DEPTH {
+        return Vec::new();
+    }
+    let Some(block) = find_block(doc, x.block_name) else { return Vec::new() };
+    let origin = block.origin();
+    let mut out = Vec::new();
+    for e in block.get_entities() {
+        for (pts, color) in entity_fills_inner(doc, e, depth + 1) {
+            out.push((pts.into_iter().map(|p| block_point_tf(origin, x, pos, p)).collect(), color));
+        }
+    }
+    out
+}
+
+fn entity_polylines_inner(doc: &Document, entity: &Entity, depth: usize) -> Vec<(Vec<Point>, bool)> {
+    if depth >= MAX_BLOCK_DEPTH {
+        return Vec::new();
+    }
+    if let Some(x) = BlockRefXform::from_geometry(entity.geometry()) {
+        let mut out = Vec::new();
+        let cols = x.column_count.max(1);
+        let rows = x.row_count.max(1);
+        for ci in 0..cols {
+            for ri in 0..rows {
+                out.extend(expand_block_polylines(doc, &x, x.instance_position(ci, ri), depth));
+            }
+        }
+        return out;
+    }
+    geometry_polylines(entity.geometry())
+}
+
+fn entity_fills_inner(doc: &Document, entity: &Entity, depth: usize) -> Vec<(Vec<Point>, (u8, u8, u8))> {
+    if depth >= MAX_BLOCK_DEPTH {
+        return Vec::new();
+    }
+    if let Some(x) = BlockRefXform::from_geometry(entity.geometry()) {
+        let mut out = Vec::new();
+        let cols = x.column_count.max(1);
+        let rows = x.row_count.max(1);
+        for ci in 0..cols {
+            for ri in 0..rows {
+                out.extend(expand_block_fills(doc, &x, x.instance_position(ci, ri), depth));
+            }
+        }
+        return out;
+    }
+    geometry_fills(entity.geometry())
+}
+
+/// 实体折线（世界坐标）并展开块参照：对 `BlockRef` 按块的插入基点、缩放、旋转与阵列参数
+/// 变换块内实体的细分结果（嵌套最多 [`MAX_BLOCK_DEPTH`] 层）；其余实体等价于 [`entity_polylines`]。
+pub fn entity_polylines_in(doc: &Document, entity: &Entity) -> Vec<(Vec<Point>, bool)> {
+    entity_polylines_inner(doc, entity, 0)
+}
+
+/// 实体填充多边形（世界坐标）并展开块参照，语义同 [`entity_polylines_in`]。
+pub fn entity_fills_in(doc: &Document, entity: &Entity) -> Vec<(Vec<Point>, (u8, u8, u8))> {
+    entity_fills_inner(doc, entity, 0)
+}
+
+fn transform_rings(rings: Vec<Vec<Point>>, origin: Point, x: &BlockRefXform, pos: Point) -> Vec<Vec<Point>> {
+    rings
+        .into_iter()
+        .map(|ring| ring.into_iter().map(|p| block_point_tf(origin, x, pos, p)).collect())
+        .collect()
+}
+
+fn expand_block_fill_rings(
+    doc: &Document,
+    x: &BlockRefXform,
+    pos: Point,
+    depth: usize,
+) -> Vec<(Vec<Vec<Point>>, Option<(u8, u8, u8)>)> {
+    if depth >= MAX_BLOCK_DEPTH {
+        return Vec::new();
+    }
+    let Some(block) = find_block(doc, x.block_name) else { return Vec::new() };
+    let origin = block.origin();
+    let mut out = Vec::new();
+    for e in block.get_entities() {
+        for (rings, color) in entity_fill_rings_inner(doc, e, depth + 1) {
+            out.push((transform_rings(rings, origin, x, pos), color));
+        }
+    }
+    out
+}
+
+fn entity_fill_rings_inner(doc: &Document, entity: &Entity, depth: usize) -> Vec<(Vec<Vec<Point>>, Option<(u8, u8, u8)>)> {
+    if depth >= MAX_BLOCK_DEPTH {
+        return Vec::new();
+    }
+    if let Some(x) = BlockRefXform::from_geometry(entity.geometry()) {
+        let mut out = Vec::new();
+        let cols = x.column_count.max(1);
+        let rows = x.row_count.max(1);
+        for ci in 0..cols {
+            for ri in 0..rows {
+                out.extend(expand_block_fill_rings(doc, &x, x.instance_position(ci, ri), depth));
+            }
+        }
+        return out;
+    }
+    geometry_fill_rings(entity.geometry())
+}
+
+/// 实体多环填充（世界坐标）并展开块参照：除 Solid / 实心 Hatch 外，还包含 Text 的系统字体
+/// 轮廓（中文等非笔画字符）与 Dimension 的实心箭头。语义同 [`entity_polylines_in`]。
+pub fn entity_fill_rings_in(doc: &Document, entity: &Entity) -> Vec<(Vec<Vec<Point>>, Option<(u8, u8, u8)>)> {
+    entity_fill_rings_inner(doc, entity, 0)
+}
+
+fn expand_block_hatch_patterns(
+    doc: &Document,
+    x: &BlockRefXform,
+    pos: Point,
+    depth: usize,
+) -> Vec<(Vec<Point>, bool)> {
+    if depth >= MAX_BLOCK_DEPTH {
+        return Vec::new();
+    }
+    let Some(block) = find_block(doc, x.block_name) else { return Vec::new() };
+    let origin = block.origin();
+    let mut out = Vec::new();
+    for e in block.get_entities() {
+        for (pts, closed) in entity_hatch_patterns_inner(doc, e, depth + 1) {
+            out.push((pts.into_iter().map(|p| block_point_tf(origin, x, pos, p)).collect(), closed));
+        }
+    }
+    out
+}
+
+fn entity_hatch_patterns_inner(doc: &Document, entity: &Entity, depth: usize) -> Vec<(Vec<Point>, bool)> {
+    if depth >= MAX_BLOCK_DEPTH {
+        return Vec::new();
+    }
+    if let Some(x) = BlockRefXform::from_geometry(entity.geometry()) {
+        let mut out = Vec::new();
+        let cols = x.column_count.max(1);
+        let rows = x.row_count.max(1);
+        for ci in 0..cols {
+            for ri in 0..rows {
+                out.extend(expand_block_hatch_patterns(doc, &x, x.instance_position(ci, ri), depth));
+            }
+        }
+        return out;
+    }
+    geometry_hatch_patterns(entity.geometry())
+}
+
+/// 实体的非实心图案填充线（世界坐标）并展开块参照：返回裁剪到边界内的图案线段折线。
+/// 对非 Hatch 或实心 Hatch 返回空。
+pub fn entity_hatch_patterns_in(doc: &Document, entity: &Entity) -> Vec<(Vec<Point>, bool)> {
+    entity_hatch_patterns_inner(doc, entity, 0)
+}
+

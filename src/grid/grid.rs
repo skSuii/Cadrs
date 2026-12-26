@@ -2,30 +2,24 @@ use serde::{Serialize, Deserialize};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum GridType {
+    #[default]
     Rectangular,
     Isometric,
     Polar,
     None,
 }
 
-impl Default for GridType {
-    fn default() -> Self {
-        GridType::Rectangular
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum GridSnapStyle {
+    #[default]
     Standard,
     Isometric,
 }
 
-impl Default for GridSnapStyle {
-    fn default() -> Self {
-        GridSnapStyle::Standard
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GridSettings {
@@ -307,18 +301,15 @@ impl fmt::Display for Grid {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum OrthoMode {
+    #[default]
     Off,
     Horizontal,
     Vertical,
     Both,
 }
 
-impl Default for OrthoMode {
-    fn default() -> Self {
-        OrthoMode::Off
-    }
-}
 
 pub struct OrthoSettings {
     pub mode: OrthoMode,
@@ -338,17 +329,11 @@ impl Default for OrthoSettings {
     }
 }
 
+#[derive(Default)]
 pub struct Ortho {
     settings: OrthoSettings,
 }
 
-impl Default for Ortho {
-    fn default() -> Self {
-        Self {
-            settings: OrthoSettings::default(),
-        }
-    }
-}
 
 impl Ortho {
     pub fn new() -> Self {
@@ -453,7 +438,8 @@ mod tests {
 
     #[test]
     fn test_ortho_constrain() {
-        let ortho = Ortho::new();
+        let mut ortho = Ortho::new();
+        ortho.enable(true);
         let from = crate::geometry::Point::new(0.0, 0.0, 0.0);
         let to = crate::geometry::Point::new(1.0, 1.0, 0.0);
 

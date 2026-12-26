@@ -1,5 +1,5 @@
-use crate::data_structure::{Entity, ObjectId, EntityType, EntityGeometry};
-use crate::geometry::{Point, Vector2, Line, Circle, Arc, Ellipse, Polyline, BSpline};
+use crate::data_structure::{Entity, ObjectId, EntityGeometry};
+use crate::geometry::{Point, Vector2};
 use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
 
@@ -208,7 +208,7 @@ impl EntityGrips {
             }
 
             EntityGeometry::BSpline(spline) => {
-                for (i, point) in spline.control_points().iter().enumerate() {
+                for point in spline.control_points().iter() {
                     grips.push(Grip::new(
                         GripId(grip_id),
                         *point,
@@ -396,7 +396,7 @@ impl GripEditor {
             if let Some(entity_grips) = self.entity_grips.get_mut(&entity_id) {
                 if let Some(grip) = entity_grips.get_grip_by_id_mut(grip_id) {
                     grip.end_drag();
-                    if let Some(original) = self.original_positions.remove(&(entity_id.clone(), grip_id.clone())) {
+                    if let Some(original) = self.original_positions.remove(&(entity_id.clone(), grip_id)) {
                         changes.push(((entity_id, grip_id), original));
                     }
                 }
@@ -463,7 +463,7 @@ impl GripEditor {
                 for grip in &entity_grips.grips {
                     match grip.grip_type {
                         GripType::Center => {
-                            let delta = grip.position - circle.center;
+                            let _delta = grip.position - circle.center;
                             circle.center = grip.position;
                         }
                         GripType::Quadrant => {

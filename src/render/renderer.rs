@@ -3,10 +3,9 @@
 //! 各具体后端（software_renderer、svg_renderer、gpu_renderer）按 `Renderer` 约定实现绘制，
 //! 上层通过 `RenderQueue` 收集待绘实体与样式，再由后端消费。
 
-use crate::data_structure::{Entity, EntityGeometry};
-use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline};
+use crate::data_structure::Entity;
+use crate::geometry::{Line, Circle, Arc, Polyline};
 use crate::render::viewport::Viewport;
-use crate::math::Vector2;
 
 /// 单个图元的绘制样式。
 /// 颜色统一使用 8 位 RGB 分量；线宽与坐标同单位（像素后端中即像素数），不随缩放自动变化。
@@ -138,9 +137,7 @@ impl RenderBuffer {
     /// ```
     pub fn clear(&mut self, color: (u8, u8, u8)) {
         let color_value = ((color.0 as u32) << 16) | ((color.1 as u32) << 8) | (color.2 as u32);
-        for pixel in &mut self.pixels {
-            *pixel = color_value;
-        }
+        self.pixels.fill(color_value);
     }
 
     /// 用 Bresenham 算法绘制线段，坐标取整为像素。
@@ -151,7 +148,7 @@ impl RenderBuffer {
         let dy = (y1 - y0).abs();
         let sx = if x0 < x1 { 1 } else { -1 };
         let sy = if y0 < y1 { 1 } else { -1 };
-        let mut err = if dx > dy { dx } else { dy } as i32 / 2;
+        let mut err = if dx > dy { dx } else { dy } / 2;
         
         let mut x = x0;
         let mut y = y0;
@@ -209,6 +206,7 @@ impl RenderBuffer {
 
 /// 待渲染队列：持有视口以及按加入顺序排列的「实体 + 样式」二元组。
 /// 队列本身不做坐标变换，仅在 `entities` 中按插入顺序保存数据，供渲染循环批量消费。
+#[allow(dead_code)]
 pub struct RenderQueue {
     viewport: Viewport,
     entities: Vec<(Entity, RenderStyle)>,
@@ -257,7 +255,7 @@ impl EntityRenderer {
     /// 处理直线实体：把两端点由世界坐标换算为屏幕坐标后输出。
     /// - `viewport`：提供 world_to_screen 变换。
     /// - `style`：为接口一致性保留，当前未参与输出。
-    pub fn render_line(line: &Line, viewport: &Viewport, style: &RenderStyle) {
+    pub fn render_line(line: &Line, viewport: &Viewport, _style: &RenderStyle) {
         let start = line.start;
         let end = line.end;
         
@@ -270,10 +268,10 @@ impl EntityRenderer {
     /// 处理圆实体：圆心做坐标变换，半径由变换后包围矩形的宽度推算，因此会随缩放变化。
     /// - `circle`：世界坐标下的圆，半径以世界单位给出。
     /// - `style`：为接口一致性保留，当前未参与输出。
-    pub fn render_circle(circle: &Circle, viewport: &Viewport, style: &RenderStyle) {
+    pub fn render_circle(circle: &Circle, viewport: &Viewport, _style: &RenderStyle) {
         let (cx, cy) = viewport.world_to_screen(circle.center.x, circle.center.y);
         
-        let (min_x, min_y) = viewport.world_to_screen(
+        let (min_x, _min_y) = viewport.world_to_screen(
             circle.center.x - circle.radius,
             circle.center.y - circle.radius,
         );
@@ -290,7 +288,7 @@ impl EntityRenderer {
     /// 处理圆弧实体：圆心、起点与终点分别换算到屏幕坐标后输出。
     /// 起止点由 `Arc::start_angle`、`Arc::end_angle` 求得，角度为弧度。
     /// - `style`：为接口一致性保留，当前未参与输出。
-    pub fn render_arc(arc: &Arc, viewport: &Viewport, style: &RenderStyle) {
+    pub fn render_arc(arc: &Arc, viewport: &Viewport, _style: &RenderStyle) {
         let (cx, cy) = viewport.world_to_screen(arc.center.x, arc.center.y);
         
         let start = arc.point_at_angle(arc.start_angle);
@@ -304,7 +302,7 @@ impl EntityRenderer {
 
     /// 处理折线实体：按顶点顺序逐个换算屏幕坐标并拼接为路径输出，不自动闭合。
     /// - `style`：为接口一致性保留，当前未参与输出。
-    pub fn render_polyline(polyline: &Polyline, viewport: &Viewport, style: &RenderStyle) {
+    pub fn render_polyline(polyline: &Polyline, viewport: &Viewport, _style: &RenderStyle) {
         let mut path = String::new();
         for (i, vertex) in polyline.vertices.iter().enumerate() {
             let (sx, sy) = viewport.world_to_screen(vertex.x, vertex.y);

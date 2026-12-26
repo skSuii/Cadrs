@@ -320,6 +320,7 @@ impl Polygon {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct Polyline {
     pub vertices: Vec<Point>,
     pub is_closed: bool,
@@ -371,14 +372,6 @@ impl Polyline {
     }
 }
 
-impl Default for Polyline {
-    fn default() -> Self {
-        Self {
-            vertices: Vec::new(),
-            is_closed: false,
-        }
-    }
-}
 
 #[derive(Debug, Clone)]
 pub struct NurbsCurve {

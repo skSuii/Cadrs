@@ -1,11 +1,13 @@
 use serde::{Serialize, Deserialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::fmt;
-use std::time::{SystemTime, Duration};
+use std::time::SystemTime;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum XrefType {
+    #[default]
     Dwg,
     Dwf,
     Dxf,
@@ -15,11 +17,6 @@ pub enum XrefType {
     Scene,
 }
 
-impl Default for XrefType {
-    fn default() -> Self {
-        XrefType::Dwg
-    }
-}
 
 impl XrefType {
     pub fn from_extension(ext: &str) -> Self {
@@ -49,8 +46,10 @@ impl XrefType {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum XrefStatus {
     Loaded,
+    #[default]
     Unloaded,
     Unresolved,
     Modified,
@@ -59,38 +58,27 @@ pub enum XrefStatus {
     Overlay,
 }
 
-impl Default for XrefStatus {
-    fn default() -> Self {
-        XrefStatus::Unloaded
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum XrefFormat {
+    #[default]
     Full,
     Partial,
     SymbolTableOnly,
     NoMessages,
 }
 
-impl Default for XrefFormat {
-    fn default() -> Self {
-        XrefFormat::Full
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum BindType {
     Bind,
+    #[default]
     Insert,
     BindNested,
 }
 
-impl Default for BindType {
-    fn default() -> Self {
-        BindType::Insert
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct XrefDefinition {
@@ -189,17 +177,14 @@ impl fmt::Display for XrefDefinition {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum AttachmentPoint {
+    #[default]
     WorldCoordinateSystem,
     CurrentUcs,
     CurrentViewport,
 }
 
-impl Default for AttachmentPoint {
-    fn default() -> Self {
-        AttachmentPoint::WorldCoordinateSystem
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct XrefInstance {
@@ -408,6 +393,7 @@ impl XrefDependency {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct XrefManager {
     definitions: HashMap<String, XrefDefinition>,
     instances: HashMap<String, XrefInstance>,
@@ -852,7 +838,7 @@ mod tests {
         );
 
         assert!(result.is_ok());
-        let instance_id = result.unwrap();
+        let _instance_id = result.unwrap();
         assert!(manager.definition_count() == 1);
         assert!(manager.instance_count() == 1);
     }

@@ -182,8 +182,8 @@ pub enum RTreeChild<T: SpatialObject> {
 impl<T: SpatialObject> RTreeChild<T> {
     pub fn bounding_box(&self) -> BoundingBox2D {
         match self {
-            RTreeChild::Node(node) => node.borrow().bounding_box.clone(),
-            RTreeChild::Entry(entry) => entry.bounding_box.clone(),
+            RTreeChild::Node(node) => node.borrow().bounding_box,
+            RTreeChild::Entry(entry) => entry.bounding_box,
         }
     }
 }
@@ -223,7 +223,7 @@ impl<T: SpatialObject + Clone> RTree<T> {
             return;
         }
 
-        let leaf_level = self.height;
+        let _leaf_level = self.height;
         let node = self.choose_leaf(Rc::clone(self.root.as_ref().unwrap()), &entry);
 
         let mut node_ref = node.borrow_mut();
@@ -265,8 +265,8 @@ impl<T: SpatialObject + Clone> RTree<T> {
                         _ => unreachable!(),
                     }
                 ));
-            } else if (area_increase - best_increase).abs() < 1e-9 {
-                if child_bbox.area() < best_area {
+            } else if (area_increase - best_increase).abs() < 1e-9
+                && child_bbox.area() < best_area {
                     best_node = Some(Rc::clone(
                         match child {
                             RTreeChild::Node(n) => n,
@@ -275,7 +275,6 @@ impl<T: SpatialObject + Clone> RTree<T> {
                     ));
                     best_area = child_bbox.area();
                 }
-            }
         }
 
         drop(node_ref);
@@ -436,7 +435,7 @@ impl<T: SpatialObject + Clone> RTree<T> {
         node: Rc<RefCell<RTreeNode<T>>>,
         new_node: Option<Rc<RefCell<RTreeNode<T>>>>,
     ) {
-        let parent_level = node.borrow().level;
+        let _parent_level = node.borrow().level;
 
         if let Some(ref root) = self.root {
             if Rc::ptr_eq(root, &node) {
@@ -448,7 +447,6 @@ impl<T: SpatialObject + Clone> RTree<T> {
                     self.root = Some(Rc::new(RefCell::new(new_root)));
                     self.height += 1;
                 }
-                return;
             }
         }
     }
@@ -625,8 +623,8 @@ impl<T: SpatialObject + Clone> QuadtreeNode<T> {
 
     fn subdivide(&mut self) {
         let center = self.bounding_box.center();
-        let half_width = self.bounding_box.width() / 2.0;
-        let half_height = self.bounding_box.height() / 2.0;
+        let _half_width = self.bounding_box.width() / 2.0;
+        let _half_height = self.bounding_box.height() / 2.0;
 
         let nw = BoundingBox2D::new(
             self.bounding_box.min_x,
@@ -663,12 +661,11 @@ impl<T: SpatialObject + Clone> QuadtreeNode<T> {
         for obj in self.objects.drain(..) {
             let mut inserted = false;
             for child in children.iter_mut() {
-                if child.bounding_box.contains(&obj.bounding_box) {
-                    if child.insert(obj.object.clone()) {
+                if child.bounding_box.contains(&obj.bounding_box)
+                    && child.insert(obj.object.clone()) {
                         inserted = true;
                         break;
                     }
-                }
             }
             if !inserted {
                 children[3].objects.push(obj);
@@ -756,7 +753,7 @@ impl<T: SpatialObject + Clone> QuadtreeNode<T> {
 
     pub fn is_empty(&self) -> bool {
         self.objects.is_empty() && 
-        self.children.as_ref().map_or(true, |c| c.iter().all(|child| child.is_empty()))
+        self.children.as_ref().is_none_or(|c| c.iter().all(|child| child.is_empty()))
     }
 
     pub fn count(&self) -> usize {
@@ -815,7 +812,7 @@ impl<T: SpatialObject + Clone> GridIndex<T> {
 
         for x in min_cell_x..=max_cell_x {
             for y in min_cell_y..=max_cell_y {
-                self.grid.entry((x, y)).or_insert_with(Vec::new).push(entry.clone());
+                self.grid.entry((x, y)).or_default().push(entry.clone());
             }
         }
     }
@@ -871,12 +868,11 @@ impl<T: SpatialObject + Clone> GridIndex<T> {
         for cell in self.bbox_to_cells(query_bbox) {
             if let Some(objects) = self.grid.get(&cell) {
                 for obj in objects {
-                    if !seen.contains(obj.object.id()) {
-                        if obj.bounding_box.intersects(query_bbox) {
+                    if !seen.contains(obj.object.id())
+                        && obj.bounding_box.intersects(query_bbox) {
                             results.push(obj.object.clone());
                             seen.insert(obj.object.id());
                         }
-                    }
                 }
             }
         }

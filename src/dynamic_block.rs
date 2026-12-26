@@ -10,13 +10,14 @@
 //! 本模块只维护定义与规则，不直接修改文档中的实体，`BlockUnit` 提供块单位到毫米的换算系数。
 
 use serde::{Serialize, Deserialize};
-use std::collections::{HashMap, HashSet};
-use std::fmt;
+use std::collections::HashMap;
 
 /// 参数类型：说明动态块参数驱动的是何种几何量，决定其取值单位与可搭配的动作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ParameterType {
     /// 点位置参数，驱动实体的插入点或基点（世界坐标）。
+    #[default]
     Point,
     /// 线性参数，沿 X 轴或 Y 轴度量并驱动距离。
     Linear,
@@ -46,11 +47,6 @@ pub enum ParameterType {
     UserParameter,
 }
 
-impl Default for ParameterType {
-    fn default() -> Self {
-        ParameterType::Point
-    }
-}
 
 impl ParameterType {
     /// 返回该参数类型的英文显示名（如 `"Point"`、`"Arc Length"`），供界面与序列化展示使用。
@@ -309,11 +305,7 @@ impl Expression {
             "PI/4" => std::f64::consts::PI / 4.0,
             _ => {
                 let cleaned = expr.replace("(", "").replace(")", "");
-                if let Ok(num) = cleaned.parse::<f64>() {
-                    num
-                } else {
-                    0.0
-                }
+                cleaned.parse::<f64>().unwrap_or(0.0)
             }
         };
     }
@@ -321,8 +313,10 @@ impl Expression {
 
 /// 动作类型：参数取值变化时施加到目标实体上的变换方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ActionType {
     /// 平移：按 `displacement` 移动实体。
+    #[default]
     Move,
     /// 缩放：以基点按 `scale` 缩放实体。
     Scale,
@@ -340,11 +334,6 @@ pub enum ActionType {
     Lookup,
 }
 
-impl Default for ActionType {
-    fn default() -> Self {
-        ActionType::Move
-    }
-}
 
 impl ActionType {
     /// 返回该动作类型的英文显示名（如 `"Move"`、`"Rotate"`）。
@@ -566,8 +555,10 @@ impl ConnectionPoint {
 
 /// 可见性状态：实体在动态块中的显示方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum VisibilityState {
     /// 可见：正常绘制并参与拾取。
+    #[default]
     Visible,
     /// 不可见：不绘制，但实体仍保留在块定义中。
     Invisible,
@@ -575,11 +566,6 @@ pub enum VisibilityState {
     Hidden,
 }
 
-impl Default for VisibilityState {
-    fn default() -> Self {
-        VisibilityState::Visible
-    }
-}
 
 /// 一个可见性状态：记录该状态下哪些实体可见、哪些实体被隐藏。
 ///
@@ -723,6 +709,7 @@ pub struct GripPoint {
 
 /// 夹点类型：决定夹点被拖动时的交互方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum GripType {
     /// 线性夹点：沿单轴改变距离。
     Linear,
@@ -731,16 +718,12 @@ pub enum GripType {
     /// 半径夹点：沿径向改变半径。
     Radial,
     /// 移动夹点：整体平移所驱动的实体。
+    #[default]
     Mover,
     /// 对齐夹点：沿两个定义点的连线方向移动。
     Aligned,
 }
 
-impl Default for GripType {
-    fn default() -> Self {
-        GripType::Mover
-    }
-}
 
 impl GripPoint {
     /// 创建空夹点：无关联参数、值为 0.0、位于原点、类型为 `Mover` 且可见可用。
@@ -1078,8 +1061,10 @@ impl Transformation {
 
 /// 变换类型：实体变换的种类，决定 `Transformation::parameters` 的键含义。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum TransformationType {
     /// 恒等变换，不改变几何。
+    #[default]
     Identity,
     /// 平移，参数为各轴位移量（世界单位）。
     Translation,
@@ -1093,16 +1078,13 @@ pub enum TransformationType {
     Shear,
 }
 
-impl Default for TransformationType {
-    fn default() -> Self {
-        TransformationType::Identity
-    }
-}
 
 /// 块单位：块定义使用的长度单位，`conversion_factor` 给出到毫米的换算系数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum BlockUnit {
     /// 无单位：数值原样使用，换算系数为 1.0。
+    #[default]
     Unitless,
     /// 英寸（1 in = 25.4 mm）。
     Inches,
@@ -1146,11 +1128,6 @@ pub enum BlockUnit {
     Parsecs,
 }
 
-impl Default for BlockUnit {
-    fn default() -> Self {
-        BlockUnit::Unitless
-    }
-}
 
 impl BlockUnit {
     /// 返回块单位的英文显示名（如 `"Millimeters"`、`"Astronomical Units"`）。
@@ -1555,7 +1532,7 @@ mod tests {
 
     #[test]
     fn test_expression() {
-        let mut expr = Expression::new().with_expression("PI/2");
+        let expr = Expression::new().with_expression("PI/2");
         assert!((expr.value - std::f64::consts::PI / 2.0).abs() < 1e-10);
     }
 

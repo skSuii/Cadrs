@@ -17,15 +17,15 @@ impl DefaultImporter {
 }
 
 impl Importer for DefaultImporter {
-    fn can_import(&self, extension: &str) -> bool {
+    fn can_import(&self, _extension: &str) -> bool {
         false
     }
 
-    fn import_from_file(&self, filename: &str) -> Result<Document, Error> {
+    fn import_from_file(&self, _filename: &str) -> Result<Document, Error> {
         Err(Error::UnsupportedFormat("Not implemented".to_string()))
     }
 
-    fn import_from_bytes(&self, data: &[u8], extension: &str) -> Result<Document, Error> {
+    fn import_from_bytes(&self, _data: &[u8], _extension: &str) -> Result<Document, Error> {
         Err(Error::UnsupportedFormat("Not implemented".to_string()))
     }
 }

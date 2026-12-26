@@ -2,9 +2,10 @@
 //! 先用文件头魔数（AC1009…AC1032）判定版本，再按 R12、R13/R14、现代（R2000 及以后）三套段布局
 //! 依次读取表、块与实体段，最后组装成 `Document`：实体放入名为 "Model" 的块，图层取自 LAYER 表。
 //! 只读、不写回；识别不了的实体类型与 Hatch 会被静默跳过，不会因此中断整个文件的导入。
-use crate::data_structure::{Document, Block, Layer, Entity, ObjectId, EntityType, EntityGeometry, Visibility, Transform, HatchBoundary, BoundaryType, HatchEdge, EdgeType, DimensionType, TextStyle, TextAlignment};
-use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline, BSpline, NURBS};
-use std::io::{Read, Seek, SeekFrom};
+#![allow(dead_code)]
+use crate::data_structure::{Document, Block, Layer, Entity, ObjectId, EntityType, EntityGeometry, DimensionType, TextStyle, TextAlignment};
+use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline, BSpline};
+use std::io::Read;
 use thiserror::Error;
 use crate::io::Error as ImportError;
 
@@ -227,7 +228,7 @@ impl<'a> DWGParser<'a> {
     }
 
     fn parse_header_section(&mut self) -> Result<(), DWGError> {
-        let section_id = self.read_u16()?;
+        let _section_id = self.read_u16()?;
         let section_size = self.read_u32()? as usize;
         let section_start = self.cursor;
         
@@ -247,10 +248,10 @@ impl<'a> DWGParser<'a> {
     }
 
     fn parse_section_header(&mut self) -> Result<(), DWGError> {
-        let section_number = self.read_u16()?;
+        let _section_number = self.read_u16()?;
         let section_name_length = self.read_u8()?;
         let _section_name = self.read_string(section_name_length as usize)?;
-        let page_count = self.read_u32()?;
+        let _page_count = self.read_u32()?;
         let _page_size = self.read_u32()?;
         let _ = self.read_u32()?;
         Ok(())
@@ -271,7 +272,7 @@ impl<'a> DWGParser<'a> {
             if data.contains("$ACADVER") {
                 if let Some(start) = data.find('$') {
                     if let Some(end) = data[start..].find(|c: char| !c.is_ascii_alphanumeric()) {
-                        let version_str = &data[start + 1..start + end];
+                        let _version_str = &data[start + 1..start + end];
                         self.cursor -= 1;
                         return Ok(());
                     }
@@ -287,9 +288,9 @@ impl<'a> DWGParser<'a> {
         let class_count = self.read_u32()?;
         
         for _ in 0..class_count {
-            let class_num = self.read_u16()?;
-            let class_name = self.read_string(64)?;
-            let app_name = self.read_string(64)?;
+            let _class_num = self.read_u16()?;
+            let _class_name = self.read_string(64)?;
+            let _app_name = self.read_string(64)?;
             let _flags = self.read_u8()?;
             let _was_proxy = self.read_u8()?;
         }
@@ -315,14 +316,14 @@ impl<'a> DWGParser<'a> {
         
         for _ in 0..table_count {
             let table_type = self.read_string(64)?;
-            let max_entries = self.read_u16()?;
+            let _max_entries = self.read_u16()?;
             let entry_count = self.read_u16()?;
             
             match table_type.as_str() {
                 "LAYER" => {
                     for _ in 0..entry_count {
                         let layer_name = self.read_string(64)?;
-                        let flags = self.read_u8()?;
+                        let _flags = self.read_u8()?;
                         let _color = self.read_u16()?;
                         let _linetype = self.read_string(64)?;
                         self.layers.push((layer_name, ObjectId::new()));
@@ -345,7 +346,7 @@ impl<'a> DWGParser<'a> {
     }
 
     fn parse_tables_section_modern(&mut self) -> Result<(), DWGError> {
-        let section_id = self.read_u16()?;
+        let _section_id = self.read_u16()?;
         let _section_size = self.read_u32()?;
         
         let layer_table_size = self.read_u32()?;
@@ -435,7 +436,7 @@ impl<'a> DWGParser<'a> {
     }
 
     fn parse_entity(&mut self) -> Result<Option<Entity>, DWGError> {
-        let handle = self.read_u8()?;
+        let _handle = self.read_u8()?;
         let entity_type_id = self.read_u16()?;
         
         self.parse_entity_by_type(entity_type_id)
@@ -530,8 +531,8 @@ impl<'a> DWGParser<'a> {
         let major_z = self.read_f64()?;
         let major_length = (major_x * major_x + major_y * major_y + major_z * major_z).sqrt();
         let ratio = self.read_f64()?;
-        let start_angle = self.read_f64()?;
-        let end_angle = self.read_f64()?;
+        let _start_angle = self.read_f64()?;
+        let _end_angle = self.read_f64()?;
         
         let minor_length = major_length * ratio;
         let rotation = if major_x.abs() > major_y.abs() {
@@ -568,7 +569,7 @@ impl<'a> DWGParser<'a> {
             self.read_f64()?,
         );
         let height = self.read_f64()?;
-        let width_factor = self.read_f64()?;
+        let _width_factor = self.read_f64()?;
         let rotation = self.read_f64()?;
         let _flags = self.read_u8()?;
         let text_length = self.read_u16()?;
@@ -674,8 +675,8 @@ impl<'a> DWGParser<'a> {
     fn parse_polyline_entity(&mut self) -> Result<Option<Entity>, DWGError> {
         let flags = self.read_u8()?;
         let _curve_type = self.read_u16()?;
-        let start_width = self.read_f64()?;
-        let end_width = self.read_f64()?;
+        let _start_width = self.read_f64()?;
+        let _end_width = self.read_f64()?;
         let _m_count = self.read_u16()?;
         let _n_count = self.read_u16()?;
         let _m_count_smooth = self.read_u16()?;

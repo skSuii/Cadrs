@@ -6,19 +6,12 @@ use super::command::CommandClone;
 ///
 /// 名称在注册、查找、注销时统一转成小写，因此 `"LINE"` 与 `"line"` 等价；
 /// 表中只保存 `Box<dyn Command>`，取出的是借用或经 `CommandClone` 得到的副本。
+#[derive(Default)]
 pub struct CommandRegistry {
     commands: std::collections::HashMap<String, Box<dyn super::Command>>,
     aliases: std::collections::HashMap<String, String>,
 }
 
-impl Default for CommandRegistry {
-    fn default() -> Self {
-        Self {
-            commands: std::collections::HashMap::new(),
-            aliases: std::collections::HashMap::new(),
-        }
-    }
-}
 
 impl CommandRegistry {
     /// 创建空注册表（无命令、无别名）。
@@ -147,6 +140,7 @@ impl fmt::Display for CommandRegistry {
 /// 生命周期管理（[`start_command`](CommandManager::start_command) →
 /// [`continue_command`](CommandManager::continue_command) →
 /// [`end_command`](CommandManager::end_command)）。执行时使用调用者传入的上下文。
+#[allow(dead_code)]
 pub struct CommandManager {
     registry: CommandRegistry,
     current_command: Option<Box<dyn super::Command>>,

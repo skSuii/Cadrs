@@ -91,7 +91,7 @@ impl HistoryAction {
     /// 修改类动作目前只做占位处理。
     /// 返回：文件/序列化错误以 `CadError` 返回；当前实现不产生错误。
     pub fn execute(&self, document: &mut super::super::data_structure::Document) -> Result<(), super::super::error::CadError> {
-        use super::super::error::CadError;
+        
 
         match self.action_type {
             HistoryActionType::Add => {
@@ -132,7 +132,7 @@ impl HistoryAction {
     /// 副作用：修改 `document`——`Add` 删除实体，`Delete` 依据 `before_state` 反序列化重建，
     /// 修改类动作按 `before_state` 覆盖实体；快照缺失或反序列化失败时静默跳过。
     pub fn undo(&self, document: &mut super::super::data_structure::Document) -> Result<(), super::super::error::CadError> {
-        use super::super::error::CadError;
+        
 
         match self.action_type {
             HistoryActionType::Add => {
@@ -153,7 +153,7 @@ impl HistoryAction {
                 if !self.before_state.is_empty() {
                     for entity_id in &self.entity_ids {
                         if let Some(entity) = document.get_entity_mut(entity_id) {
-                            if let Some(serialized) = serde_json::to_vec(&entity).ok() {
+                            if let Ok(_serialized) = serde_json::to_vec(&entity) {
                                 if let Ok(restored) = serde_json::from_slice::<super::super::data_structure::Entity>(&self.before_state) {
                                     let _ = std::mem::replace(entity, restored);
                                 }
@@ -406,7 +406,7 @@ impl CommandHistory {
     ///
     /// - `document`：源文档；当前实现不序列化文档内容，只截取游标之后待执行的动作。
     /// 返回：新快照的副本，其编号为创建前的快照数量。
-    pub fn create_snapshot(&mut self, document: &super::super::data_structure::Document) -> HistorySnapshot {
+    pub fn create_snapshot(&mut self, _document: &super::super::data_structure::Document) -> HistorySnapshot {
         let snapshot = HistorySnapshot::new(
             self.snapshots.len() as u64,
             self.actions[self.current_position.min(self.actions.len())..]

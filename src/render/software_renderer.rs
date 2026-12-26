@@ -2,8 +2,7 @@
 //! 另含 WebGL、Direct2D、Metal、OpenGL 的占位实现（仅在其目标平台编译，`is_available` 均为 false）。
 //! 接口与能力描述来自 `render_backend` 模块，绘制数据来自 `renderer` 模块。
 
-use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline};
-use crate::render::{RenderBackend, RenderBuffer, RenderStyle};
+use crate::render::{RenderBackend, RenderBuffer};
 use super::render_backend::BackendCapabilities;
 
 /// CPU 软件光栅后端：把绘制结果写入内存 `RenderBuffer`，全平台可用。

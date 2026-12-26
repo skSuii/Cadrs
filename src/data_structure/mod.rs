@@ -25,9 +25,9 @@ pub mod entity_id;
 pub use entity::EntityGeometry;
 pub use entity_id::ObjectId;
 
-pub use document::Document;
+pub use document::{Document, Units, SpaceType};
 pub use entity::{Entity, EntityType, Visibility, Transform, TextStyle, TextAlignment, HatchBoundary, BoundaryType, HatchEdge, EdgeType, DimensionType};
-pub use layer::Layer;
+pub use layer::{Layer, Color, LayerVisibility};
 pub use block::{Block};
 pub use block_reference::BlockReference;
 pub use selection::SelectionSet;

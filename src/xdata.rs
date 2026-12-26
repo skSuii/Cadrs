@@ -1,23 +1,14 @@
 use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
-use std::any::{TypeId, Any};
-use std::hash::{Hash, Hasher};
 use std::fmt;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct XData {
     pub app_name: String,
     pub data: Vec<XDataItem>,
 }
 
-impl Default for XData {
-    fn default() -> Self {
-        Self {
-            app_name: String::new(),
-            data: Vec::new(),
-        }
-    }
-}
 
 impl XData {
     #[inline]
@@ -187,17 +178,11 @@ impl fmt::Display for XDataItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct XDataSet {
     xdata_list: Vec<XData>,
 }
 
-impl Default for XDataSet {
-    fn default() -> Self {
-        Self {
-            xdata_list: Vec::new(),
-        }
-    }
-}
 
 impl XDataSet {
     #[inline]
@@ -318,7 +303,9 @@ pub struct CustomData {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum DataType {
+    #[default]
     String,
     Integer,
     Real,
@@ -329,11 +316,6 @@ pub enum DataType {
     Enum,
 }
 
-impl Default for DataType {
-    fn default() -> Self {
-        DataType::String
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum CustomValue {

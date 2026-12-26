@@ -330,7 +330,7 @@ impl WeldingSymbol {
     ///
     /// 实际行为：仅当基本符号为 `Fillet` 时把 `weld_detail` 重置为 `SingleVGroove`，
     /// 其余情况原样返回。要读取尺寸请用 `get_size`。
-    pub fn with_size(mut self, size: f64) -> Self {
+    pub fn with_size(mut self, _size: f64) -> Self {
         self.weld_detail = match self.basic_symbol {
             BasicWeldSymbol::Fillet => WeldDetail::SingleVGroove,
             _ => self.weld_detail,
@@ -420,7 +420,7 @@ impl WeldingSymbol {
     /// 预留的断续焊设置入口，当前为空实现：原样返回 `self`，不写入任何字段。
     ///
     /// - `is_chain`：被忽略。
-    pub fn intermittent(mut self, is_chain: bool) -> Self {
+    pub fn intermittent(self, _is_chain: bool) -> Self {
         self
     }
     
@@ -450,7 +450,6 @@ impl WeldingSymbol {
             WeldDetail::SquareGroove => Some(3.0),
             WeldDetail::FlareV => Some(6.0),
             WeldDetail::FlareBevel => Some(6.0),
-            _ => None,
         }
     }
 }
@@ -468,11 +467,11 @@ impl fmt::Display for WeldingSymbol {
         match self.basic_symbol {
             BasicWeldSymbol::Fillet => result.push('△'),
             BasicWeldSymbol::Groove => result.push_str(&format!("{}", self.weld_detail)),
-            BasicWeldSymbol::Spot => result.push_str("○"),
-            BasicWeldSymbol::Seam => result.push_str("═"),
-            BasicWeldSymbol::Plug => result.push_str("□"),
-            BasicWeldSymbol::Stud => result.push_str("▣"),
-            BasicWeldSymbol::Back => result.push_str("─"),
+            BasicWeldSymbol::Spot => result.push('○'),
+            BasicWeldSymbol::Seam => result.push('═'),
+            BasicWeldSymbol::Plug => result.push('□'),
+            BasicWeldSymbol::Stud => result.push('▣'),
+            BasicWeldSymbol::Back => result.push('─'),
             _ => {}
         }
         
@@ -568,7 +567,7 @@ impl WeldReferenceLine {
     /// 箭头线自 `start` 沿 start→end 方向延伸 20.0 个世界坐标单位；
     /// 基准线为 start→end 连线沿左法线偏移 10.0 后的平行线段；两条线的 z 均为 0.0。
     /// 返回的 `has_tail` 为 `false`。
-    pub fn new(start: Point, end: Point, arrow_side: WeldSide) -> Self {
+    pub fn new(start: Point, end: Point, _arrow_side: WeldSide) -> Self {
         let direction = (end.to_vector2() - start.to_vector2()).normalize();
         let perpendicular = Vector2::new(-direction.y, direction.x);
         
@@ -603,20 +602,24 @@ impl WeldReferenceLine {
     /// 标记该基准线带尾部注释，链式返回修改后的自身。
     ///
     /// - `tail_text`：仅用于表示意图，不会被保存；尾部文本请写在 `WeldingSymbol::tail`。
-    pub fn with_tail(mut self, tail_text: String) -> Self {
+    pub fn with_tail(mut self, _tail_text: String) -> Self {
         self.has_tail = true;
         self
     }
 }
 
+/// 焊接符号基准线中的一条线段（箭头线或基准线）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Line {
-    start: Point,
-    end: Point,
+pub struct Line {
+    /// 线段起点。
+    pub start: Point,
+    /// 线段终点。
+    pub end: Point,
 }
 
 impl Line {
-    fn new(start: Point, end: Point) -> Self {
+    /// 由起点与终点构造线段。
+    pub fn new(start: Point, end: Point) -> Self {
         Self { start, end }
     }
 }

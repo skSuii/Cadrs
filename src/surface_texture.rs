@@ -24,21 +24,19 @@ pub enum SurfaceSymbol {
     MaterialRemovalRequired,
     MaterialRemovalProhibited,
     RoughnessValue,
-    waviness_value,
+    #[serde(rename = "waviness_value")]
+    WavinessValue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum TextureUnit {
+    #[default]
     Micrometers,
     Microinches,
     Millimeters,
 }
 
-impl Default for TextureUnit {
-    fn default() -> Self {
-        TextureUnit::Micrometers
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum ProductionMethod {
@@ -154,7 +152,7 @@ impl SurfaceTextureSymbol {
             SurfaceSymbol::MaterialRemovalRequired => String::from(""),
             SurfaceSymbol::MaterialRemovalProhibited => String::from(""),
             SurfaceSymbol::RoughnessValue => self.format_roughness(),
-            SurfaceSymbol::waviness_value => self.format_roughness(),
+            SurfaceSymbol::WavinessValue => self.format_roughness(),
         }
     }
 }
@@ -174,7 +172,7 @@ impl fmt::Display for SurfaceTextureSymbol {
             SurfaceSymbol::MaterialRemovalRequired => "Ⓡ",
             SurfaceSymbol::MaterialRemovalProhibited => "Ⓝ",
             SurfaceSymbol::RoughnessValue => "",
-            SurfaceSymbol::waviness_value => "",
+            SurfaceSymbol::WavinessValue => "",
         };
         
         write!(f, "{}{}", symbol_char, self.format_roughness())

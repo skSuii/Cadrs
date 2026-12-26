@@ -220,12 +220,11 @@ impl HistoryManager {
 
         if let Some(_start) = self.transaction_stack.pop() {
             if let Some(last) = self.actions.last() {
-                if last.description.starts_with("Transaction:") {
-                    if last.entity_ids.is_empty() {
+                if last.description.starts_with("Transaction:")
+                    && last.entity_ids.is_empty() {
                         self.actions.pop();
                         self.current_position = self.actions.len();
                     }
-                }
             }
         }
 

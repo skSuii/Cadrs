@@ -3,7 +3,6 @@
 // [`CADError`] 覆盖几何、IO、解析、验证、版本与插件等各类失败，[`CADResult`] 是其结果别名。
 // 调用者可用 `?` 直接向上传播，也可按变体分支做差异化处理（例如提示重试、回滚事务）。
 use thiserror::Error;
-use std::fmt;
 
 /// CAD 操作可能返回的错误，按来源分类，每个变体携带人类可读的中文失败原因。
 ///
@@ -38,7 +37,7 @@ pub enum CADError {
     #[error("转换错误: {0}")]
     ConversionError(String),
     
-    /// 版本不兼容，例如文件格式版本高于当前 SDK，或插件 ABI 与宿主不匹配。
+    /// 版本不兼容，例如文件格式版本高于当前 SDK，或插件 ABI 与应用不匹配。
     #[error("版本不兼容: {0}")]
     VersionError(String),
     

@@ -95,7 +95,7 @@ impl Matrix3 {
             for j in 0..3 {
                 let mut sum = 0.0;
                 for k in 0..3 {
-                    sum = sum + self.data[i][k] * other.data[k][j];
+                    sum += self.data[i][k] * other.data[k][j];
                 }
                 result.data[i][j] = sum;
             }

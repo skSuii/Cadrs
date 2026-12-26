@@ -1,6 +1,5 @@
 use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
-use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Parameter {
@@ -152,11 +151,10 @@ impl Parameter {
 
         // 未显式指定范围时，长度 / 整数类参数默认不允许负值
         match self.data_type {
-            ParameterDataType::Distance | ParameterDataType::Integer => {
-                if self.minimum.is_none() && num < 0.0 {
+            ParameterDataType::Distance | ParameterDataType::Integer
+                if self.minimum.is_none() && num < 0.0 => {
                     return false;
                 }
-            }
             _ => {}
         }
 
@@ -285,7 +283,9 @@ fn parse_simple_expression(expr: &str) -> f64 {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ParameterValue {
+    #[default]
     None,
     Real(f64),
     Integer(i32),
@@ -295,11 +295,6 @@ pub enum ParameterValue {
     Angle(f64),
 }
 
-impl Default for ParameterValue {
-    fn default() -> Self {
-        ParameterValue::None
-    }
-}
 
 impl ParameterValue {
     /// 判断该取值是否为可参与范围比较的数值（`Real` / `Integer`）。
@@ -312,7 +307,7 @@ impl ParameterValue {
         match self {
             ParameterValue::Real(r) => *r,
             ParameterValue::Integer(i) => *i as f64,
-            ParameterValue::Boolean(b) => if *b { 1.0 } else { 0.0 },
+            ParameterValue::Boolean(b) if *b => { 1.0 },
             _ => 0.0,
         }
     }
@@ -331,10 +326,12 @@ impl ParameterValue {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ParameterDataType {
     None,
     Real,
     Integer,
+    #[default]
     String,
     Boolean,
     Point,
@@ -346,11 +343,6 @@ pub enum ParameterDataType {
     Reference,
 }
 
-impl Default for ParameterDataType {
-    fn default() -> Self {
-        ParameterDataType::String
-    }
-}
 
 impl ParameterDataType {
     pub fn name(&self) -> &str {
@@ -458,18 +450,15 @@ impl ParameterConstraint {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ParameterConstraintType {
+    #[default]
     Fixed,
     List,
     Range,
     Expression,
 }
 
-impl Default for ParameterConstraintType {
-    fn default() -> Self {
-        ParameterConstraintType::Fixed
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ValidationRule {
@@ -557,7 +546,9 @@ impl ValidationRule {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ValidationRuleType {
+    #[default]
     Required,
     MinLength,
     MaxLength,
@@ -565,11 +556,6 @@ pub enum ValidationRuleType {
     Custom,
 }
 
-impl Default for ValidationRuleType {
-    fn default() -> Self {
-        ValidationRuleType::Required
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParameterCategory {
@@ -1046,7 +1032,7 @@ mod tests {
 
     #[test]
     fn test_parameter_expression() {
-        let mut expr = ParameterExpression::new().with_expression("PI");
+        let expr = ParameterExpression::new().with_expression("PI");
         assert!((expr.value - std::f64::consts::PI).abs() < 1e-10);
     }
 
@@ -1191,7 +1177,7 @@ mod tests {
 
     #[test]
     fn test_validation_rule() {
-        let mut rule = ValidationRule::new()
+        let rule = ValidationRule::new()
             .with_type(ValidationRuleType::MinLength)
             .with_message("3");
 

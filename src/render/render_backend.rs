@@ -2,11 +2,9 @@
 //! 后端类型枚举 `BackendType` 与统一驱动入口 `RenderingContext`。
 //! 除 CPU 软件后端与 SVG 文本后端外，这里还给出 Direct2D/Direct3D11/Metal/OpenGL/Vulkan/WebGL
 //! 的骨架实现，它们的 `is_available` 目前均为 `false`；绘制数据来自 `renderer` 模块，后端只负责落地输出。
+#![allow(dead_code)]
 
-use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline};
-use crate::render::{RenderStyle, RenderBuffer, Renderer};
-use std::error::Error;
-use std::fmt;
+use crate::render::RenderBuffer;
 
 /// 渲染后端接口：统一暴露初始化、尺寸设置、清屏与呈现能力，屏蔽具体图形 API 差异。
 /// 调用方通常不直接持有后端，而是通过 `RenderingContext` 驱动；
@@ -682,7 +680,7 @@ impl D3D11Renderer {
         }
     }
 
-    fn compile_shader(source: &[u8], target: &str, entry_point: &str) -> Result<Vec<u8>, String> {
+    fn compile_shader(_source: &[u8], _target: &str, _entry_point: &str) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
     }
 }
@@ -1180,7 +1178,7 @@ mod tests {
     #[test]
     fn test_gpu_renderer_creation() {
         let renderer = GPURenderer::new();
-        assert_eq!(renderer.capabilities.supports_shaders, true);
+        assert!(renderer.capabilities.supports_shaders);
         assert_eq!(renderer.capabilities.max_vertex_count, 10000000);
     }
 

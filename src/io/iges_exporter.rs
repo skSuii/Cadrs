@@ -2,11 +2,12 @@
 //! 输出由头段（H）、全局段（G）、目录段（D）、参数段（P）与结束段（T）组成，
 //! 每条实体在目录段占两行（DE 行与 D 行）、在参数段占一行，编号从 1 起按实体顺序递增；
 //! 支持点(116)、线(110)、圆与圆弧(100)、椭圆(104)、B 样条(126) 与折线(110)，其余几何（如 NURBS）被整条跳过。
-use crate::data_structure::{Document, Entity, ObjectId, EntityType, EntityGeometry, Layer};
-use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline, BSpline, NURBS};
+#![allow(dead_code)]
+use crate::data_structure::{Document, ObjectId, EntityGeometry};
+use crate::geometry::{Point, Line, Circle, Ellipse, Polyline, BSpline};
 use std::io::{Write, BufWriter};
 use std::fs::File;
-use crate::io::{Exporter, Error, ExportOptions};
+use crate::io::{Exporter, Error};
 
 /// IGES 版本标记。
 #[derive(Debug, Clone, PartialEq)]
@@ -145,7 +146,7 @@ impl IGESExporter {
         format!("{}P{}1", line_num, self.entity_counter - 1)
     }
 
-    fn write_circle(&mut self, circle: &Circle, entity_id: &ObjectId, is_arc: bool, start_angle: f64, end_angle: f64) -> String {
+    fn write_circle(&mut self, circle: &Circle, entity_id: &ObjectId, is_arc: bool, _start_angle: f64, _end_angle: f64) -> String {
         let line_num = self.generate_line_number();
         let center = circle.center();
         let z_axis = Point::new(0.0, 0.0, 1.0);
@@ -332,7 +333,7 @@ impl IGESExporter {
         let mut global = String::new();
 
         global.push_str("G,1H,1.,1,1,1,1,1,0,1,0,16H$");
-        global.push_str(&format!("CAD SDK IGES Export,{};", chrono::Utc::now().format("%Y-%m-%d").to_string()));
+        global.push_str(&format!("CAD SDK IGES Export,{};", chrono::Utc::now().format("%Y-%m-%d")));
         global.push('\n');
 
         global
@@ -460,12 +461,12 @@ impl IGESExporter {
         let mut params = Vec::new();
         let mut entity_num = 1;
 
-        for (entity_id, entity) in doc.entities() {
+        for entity in doc.entities().values() {
             match entity.geometry() {
                 EntityGeometry::Point(p) => {
                     let param_line = format!("1,{},{},{};", p.x(), p.y(), p.z());
                     params.push(format!("P{}={}", params.len() + 1, param_line));
-                    dir_entries.push(format!("     116     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0"));
+                    dir_entries.push("     116     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0".to_string());
                     dir_entries.push(format!("D{}     1", entity_num));
                     entity_num += 1;
                 },
@@ -474,7 +475,7 @@ impl IGESExporter {
                         l.start_point().x(), l.start_point().y(), l.start_point().z(),
                         l.end_point().x(), l.end_point().y(), l.end_point().z());
                     params.push(format!("P{}={}", params.len() + 1, param_line));
-                    dir_entries.push(format!("     110     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0"));
+                    dir_entries.push("     110     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0".to_string());
                     dir_entries.push(format!("D{}     1", entity_num));
                     entity_num += 1;
                 },
@@ -482,7 +483,7 @@ impl IGESExporter {
                     let center = c.center();
                     let param_line = format!("1,{},{},{},1.,0.,0.,0.,1.,{};", center.x(), center.y(), center.z(), c.radius());
                     params.push(format!("P{}={}", params.len() + 1, param_line));
-                    dir_entries.push(format!("     100     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0"));
+                    dir_entries.push("     100     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0".to_string());
                     dir_entries.push(format!("D{}     1", entity_num));
                     entity_num += 1;
                 },
@@ -490,7 +491,7 @@ impl IGESExporter {
                     let center = a.center();
                     let param_line = format!("1,{},{},{},1.,0.,0.,0.,1.,{},{},{};", center.x(), center.y(), center.z(), a.radius(), a.start_angle(), a.end_angle());
                     params.push(format!("P{}={}", params.len() + 1, param_line));
-                    dir_entries.push(format!("     100     1     0     1     0     0     0     0     0 1     0     0     1     1     0     0     0    8        0"));
+                    dir_entries.push("     100     1     0     1     0     0     0     0     0 1     0     0     1     1     0     0     0    8        0".to_string());
                     dir_entries.push(format!("D{}     1", entity_num));
                     entity_num += 1;
                 },
@@ -498,14 +499,14 @@ impl IGESExporter {
                     let center = e.center();
                     let param_line = format!("1,{},{},{},1.,0.,0.,0.,1.,{},{},0.;", center.x(), center.y(), center.z(), e.major_axis(), e.minor_axis());
                     params.push(format!("P{}={}", params.len() + 1, param_line));
-                    dir_entries.push(format!("     104     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0"));
+                    dir_entries.push("     104     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0".to_string());
                     dir_entries.push(format!("D{}     1", entity_num));
                     entity_num += 1;
                 },
                 EntityGeometry::BSpline(b) => {
                     let param_line = format!("1,{},0,1.,{},0,1.0E+00,0,0,1.0;", b.degree(), b.control_points().len());
                     params.push(format!("P{}={}", params.len() + 1, param_line));
-                    dir_entries.push(format!("     126     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0"));
+                    dir_entries.push("     126     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0".to_string());
                     dir_entries.push(format!("D{}     1", entity_num));
                     entity_num += 1;
                 },
@@ -515,7 +516,7 @@ impl IGESExporter {
                         param_line.push_str(&format!("{},{},{},", v.x, v.y, 0.0));
                     }
                     params.push(format!("{};", param_line));
-                    dir_entries.push(format!("     110     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0"));
+                    dir_entries.push("     110     1     0     1     0     0     0     0     0 1     0     0     1     0     0     0     0    8        0".to_string());
                     dir_entries.push(format!("D{}     1", entity_num));
                     entity_num += 1;
                 },

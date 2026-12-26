@@ -220,6 +220,7 @@ pub enum HookType {
     EntityDeleted,
 }
 
+#[allow(dead_code)]
 pub struct PluginRegistry {
     plugins: HashMap<String, Box<dyn Plugin>>,
     plugin_infos: HashMap<String, PluginInfo>,
@@ -288,6 +289,7 @@ impl Default for PluginRegistry {
     }
 }
 
+#[allow(dead_code)]
 pub struct PluginLoader {
     search_paths: Vec<std::path::PathBuf>,
     registry: PluginRegistry,

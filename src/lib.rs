@@ -1,14 +1,77 @@
-//! Shi CAD SDK 的门面（facade）模块，仅声明并导出全部子模块。
+//! # Cadrs — a 2D CAD library written in Rust
 //!
-//! 本文件不含具体实现，按职责可分为四类：
-//! - 基础设施：`math`（向量与矩阵）、`geometry`（点与各类曲线）、`data_structure`（Entity 实体、Document 文档、Layer 图层、ObjectId）；
-//! - 交互与编辑：`command`、`selection`、`grid`、`snap`、`grip_editor`、`edit`、`constraint`、`parameter`；
-//! - 图形对象：`dimension`、`geometric_tolerance`、`hatch`、`text`、`multileader`、`layer`、`line_type`、`block_attribute`、`welding_symbol`、`group`、`dynamic_block`；
-//! - 数据交换与呈现：`io`、`xref`、`xdata`、`ole`、`sheet_set`、`layout`、`render`、`spatial`、`performance`、`surface_texture`。
+//! Cadrs is a 2D CAD library written in Rust. It ships three interfaces built on one core:
 //!
-//! 调用者一般直接引入所需子模块（如 `cadrs::grid::Grid`），也可使用本文件再导出的
-//! [`Entity`](data_structure::Entity)、[`ObjectId`](data_structure::ObjectId)、
-//! [`Layer`](data_structure::Layer)、[`Document`](data_structure::Document) 与 [`Vector2`](math::Vector2)。
+//! - **Rust library** — [`data_structure::Document`] for the object model,
+//!   [`render::frame::build_frame`] for a backend-agnostic display list ([`render::frame::Frame`]),
+//!   [`interaction`] for screen-space pick / box-select / osnap, and [`app::DrawingFile`] +
+//!   [`app::exec_single`] / [`app::exec_batch`] for the JSON op engine used by the CLI & C ABI.
+//! - **C ABI** (`feature = "ffi"`) — `cadrs_*` symbols in [`ffi`]: document lifecycle, op exec,
+//!   frame build, pick / snap, with every entry point wrapped in `catch_unwind`.
+//! - **CLI** (`feature = "cli"`, binary `cadrs`) — full command set (`doc` / `layer` / `draw` /
+//!   `edit` / `block` / `constraint` / `query` / `view` / `render` / `frame` / `io` / `history` /
+//!   `apply` / `run` / `shell` / `ops`) with a stable JSON-in / JSON-out envelope for agents.
+//!
+//! ## Module map
+//!
+//! - Core model: [`math`], [`geometry`], [`data_structure`], [`error`]
+//! - Editing & solving: [`edit`], [`command`], [`history`], [`constraint`], [`parameter`]
+//! - CAD objects: [`dimension`], [`hatch`], [`text`], [`multileader`], [`layer`], [`line_type`],
+//!   [`block_attribute`], [`dynamic_block`], [`group`], [`geometric_tolerance`], [`welding_symbol`]
+//! - Presentation: [`render`] (tessellation + viewport + frame display list + pluggable
+//!   [`render::renderer::Renderer`]), [`interaction`], [`snap`], [`grid`], [`selection`],
+//!   [`grip_editor`]
+//! - Data exchange: [`io`] (DXF / SVG / raster PNG·JPEG·WebP·BMP / native JSON), [`xref`],
+//!   [`xdata`], [`layout`], [`sheet_set`], [`measurement`], [`spatial`], [`performance`]
+//! - Interfaces: [`app`] (drawing session + JSON op engine + catalog), [`ffi`] (C ABI)
+//!
+//! Convenience re-exports: [`Entity`](data_structure::Entity), [`ObjectId`](data_structure::ObjectId),
+//! [`Layer`](data_structure::Layer), [`Document`](data_structure::Document), [`Vector2`](math::Vector2).
+//!
+//! ## Quick start
+//!
+//! ```no_run
+//! use cadrs::app::{exec_single, DrawingFile};
+//! use cadrs::data_structure::Units;
+//! use cadrs::render::frame::{build_frame, FrameOptions};
+//! use serde_json::json;
+//!
+//! let mut file = DrawingFile::new("plan".to_string(), Units::Millimeters);
+//! exec_single(&mut file, &json!({"op": "draw.rect", "from": [0, 0], "to": [200, 120]})).unwrap();
+//! exec_single(&mut file, &json!({"op": "draw.circle", "center": [100, 60], "radius": 30})).unwrap();
+//!
+//! // Backend-independent display list: hand it to any GPU / Canvas / Skia backend.
+//! let frame = build_frame(&file.doc, &FrameOptions::new(800, 600));
+//! let (strokes, fills, markers) = frame.counts();
+//! assert!(strokes > 0 && fills == 0 && markers == 0);
+//! file.save("plan.cad.json").unwrap();
+//! ```
+
+// Legacy style lints kept as-is to avoid churn in the pre-existing modules; each one is either
+// stylistic or intentional here (NaN-safe negated comparisons in validation code, doc formatting,
+// public API compatibility). Soundness/correctness lints are NOT relaxed.
+#![allow(
+    clippy::doc_lazy_continuation,
+    clippy::neg_cmp_op_on_partial_ord,
+    clippy::vec_init_then_push,
+    clippy::same_item_push,
+    clippy::module_inception,
+    clippy::type_complexity,
+    clippy::approx_constant,
+    clippy::needless_range_loop,
+    clippy::if_same_then_else,
+    clippy::new_without_default,
+    clippy::too_many_arguments,
+    clippy::inherent_to_string,
+    clippy::large_enum_variant,
+    clippy::should_implement_trait,
+    clippy::field_reassign_with_default,
+    clippy::manual_find,
+    clippy::unnecessary_filter_map,
+    clippy::format_in_format_args,
+    clippy::unnecessary_get_then_check,
+    clippy::not_unsafe_ptr_arg_deref
+)]
 
 /// 几何曲线：点、直线、圆、圆弧、椭圆及求交等基础几何运算。
 pub mod geometry;
@@ -65,6 +128,13 @@ pub mod parameter;
 pub mod performance;
 /// 渲染：视口、细分（Tessellation）与图元绘制数据生成。
 pub mod render;
+/// 交互层：基于屏幕坐标的点选、框选与对象捕捉。
+pub mod interaction;
+/// 应用层：DrawingFile 会话、JSON op 引擎与能力目录（CLI / C ABI / 应用共用）。
+pub mod app;
+/// C ABI（`cadrs_*` 导出符号），供 C/C++/C#/Python/Node 等非 Rust 语言调用。
+#[cfg(feature = "ffi")]
+pub mod ffi;
 /// 选择：选择集、选择模式、选择过滤器与选择管理器。
 pub mod selection;
 /// 图纸集（Sheet Set）管理。

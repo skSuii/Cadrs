@@ -5,7 +5,6 @@
 //! 两个图层。可见性与锁定是两组正交的判断：[`Layer::is_visible`] 与 [`Layer::is_locked`]
 //! 对 `Locked` 状态的解读不同，调用者应按用途选用。线宽以毫米计，不随文档单位换算。
 
-use uuid::Uuid;
 use std::collections::HashMap;
 use super::entity_id::ObjectId;
 
@@ -154,5 +153,18 @@ impl Layer {
     #[inline]
     pub fn is_locked(&self) -> bool {
         matches!(self.visibility, LayerVisibility::Locked | LayerVisibility::Frozen)
+    }
+
+    /// 读取图层自定义属性的值；键不存在时返回 `None`。
+    /// 例如 `"linetype"`（DASHED / HIDDEN / CENTER / DASHDOT / DOTTED）会参与 SVG 导出样式。
+    #[inline]
+    pub fn property(&self, key: &str) -> Option<&str> {
+        self.properties.get(key).map(|s| s.as_str())
+    }
+
+    /// 写入图层自定义属性（同名覆盖），会修改 `self`。
+    #[inline]
+    pub fn set_property(&mut self, key: impl Into<String>, value: impl Into<String>) {
+        self.properties.insert(key.into(), value.into());
     }
 }

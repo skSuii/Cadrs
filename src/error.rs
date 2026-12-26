@@ -601,7 +601,7 @@ pub mod numeric {
     /// 线性插值
     #[inline]
     pub fn lerp(a: f64, b: f64, t: f64) -> CadResult<f64> {
-        if t.is_finite() && t >= 0.0 && t <= 1.0 {
+        if t.is_finite() && (0.0..=1.0).contains(&t) {
             Ok(a + (b - a) * t)
         } else {
             Err(CadError::geometry("插值参数 t 必须在 [0, 1] 范围内"))

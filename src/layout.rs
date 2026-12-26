@@ -10,42 +10,36 @@
 //! 长度除特别说明外均为毫米；`PlotRotation` 用度，视口取景与捕捉使用模型空间的世界单位。
 
 use serde::{Serialize, Deserialize};
-use std::fmt;
 
 /// 图纸方向：纵向或横向；只影响纸张宽高的取法（见 `Layout::paper_width`/`paper_height`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum PaperOrientation {
     /// 纵向：宽取短边、高取长边。
+    #[default]
     Portrait,
     /// 横向：宽取长边、高取短边。
     Landscape,
 }
 
-impl Default for PaperOrientation {
-    fn default() -> Self {
-        PaperOrientation::Portrait
-    }
-}
 
 /// 图纸单位：打印尺寸使用的计量单位。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum PaperUnit {
     /// 英寸。
     Inches,
     /// 毫米（默认，与布局的毫米尺寸一致）。
+    #[default]
     Millimeters,
     /// 像素：用于屏幕或位图输出，不对应物理尺寸。
     Pixels,
 }
 
-impl Default for PaperUnit {
-    fn default() -> Self {
-        PaperUnit::Millimeters
-    }
-}
 
 /// 标准图纸规格；`width_mm`/`height_mm` 给出纵向（Portrait）下的短边与长边，单位毫米。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum PaperSize {
     /// ISO A0（841 × 1189 mm）。
     A0,
@@ -56,6 +50,7 @@ pub enum PaperSize {
     /// ISO A3（297 × 420 mm）。
     A3,
     /// ISO A4（210 × 297 mm），也是默认规格。
+    #[default]
     A4,
     /// ISO A5（148 × 210 mm）。
     A5,
@@ -147,16 +142,13 @@ impl PaperSize {
     }
 }
 
-impl Default for PaperSize {
-    fn default() -> Self {
-        PaperSize::A4
-    }
-}
 
 /// 打印旋转：仅支持 0°、90°、180°、270° 四档。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum PlotRotation {
     /// 不旋转（0°）。
+    #[default]
     Degrees0,
     /// 逆时针旋转 90°。
     Degrees90,
@@ -166,11 +158,6 @@ pub enum PlotRotation {
     Degrees270,
 }
 
-impl Default for PlotRotation {
-    fn default() -> Self {
-        PlotRotation::Degrees0
-    }
-}
 
 impl PlotRotation {
     /// 按角度就近取整到 0° / 90° / 180° / 270° 四档。
@@ -208,8 +195,10 @@ impl PlotRotation {
 
 /// 打印范围类型：决定打印时取哪一块区域。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum PlotType {
     /// 按当前布局的图纸范围打印（默认）。
+    #[default]
     Layout,
     /// 按图形实际外接范围打印。
     Extents,
@@ -223,16 +212,13 @@ pub enum PlotType {
     Display,
 }
 
-impl Default for PlotType {
-    fn default() -> Self {
-        PlotType::Layout
-    }
-}
 
 /// 着色打印方式：决定三维/实体内容在图纸上的显示效果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ShadePlotMode {
     /// 按屏幕显示效果输出（默认）。
+    #[default]
     AsDisplayed,
     /// 仅输出线框。
     Wireframe,
@@ -242,14 +228,11 @@ pub enum ShadePlotMode {
     Rendered,
 }
 
-impl Default for ShadePlotMode {
-    fn default() -> Self {
-        ShadePlotMode::AsDisplayed
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ScaleType {
+    #[default]
     ScaleToFit,
     Scale1To128,
     Scale1To64,
@@ -342,52 +325,38 @@ impl ScaleType {
     }
 }
 
-impl Default for ScaleType {
-    fn default() -> Self {
-        ScaleType::ScaleToFit
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum LineCapStyle {
     Butt,
+    #[default]
     Round,
     Square,
 }
 
-impl Default for LineCapStyle {
-    fn default() -> Self {
-        LineCapStyle::Round
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum LineJoinStyle {
     Miter,
+    #[default]
     Round,
     Bevel,
 }
 
-impl Default for LineJoinStyle {
-    fn default() -> Self {
-        LineJoinStyle::Round
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum FillMode {
     UseColor,
+    #[default]
     UseObject,
     Outlined,
     Tiled,
     Solid,
 }
 
-impl Default for FillMode {
-    fn default() -> Self {
-        FillMode::UseObject
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlotStyle {

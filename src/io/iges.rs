@@ -2,8 +2,9 @@
 //! 按 S/G/D/P/T 段推进：先从目录段（D 段，每行 80 列定长）读取目录条目，
 //! 再按条目顺序匹配参数段（P 段）的参数列表，最后由 IGES 实体类型号（110 直线、100 圆弧、102 圆锥曲线、116 点、
 //! 144/146 NURBS 曲线与曲面等）转换为 `Document` 中的几何实体。只读、不写回；未知类型号与解析失败的条目会被跳过。
-use crate::data_structure::{Document, Block, Layer, Entity, ObjectId, EntityType, EntityGeometry};
-use crate::geometry::{Point, Line, Circle, Arc, Ellipse, Polyline, BSpline, NURBS};
+#![allow(dead_code)]
+use crate::data_structure::{Document, Entity, EntityType, EntityGeometry};
+use crate::geometry::{Point, Line, Arc, Ellipse, BSpline, NURBS};
 use std::io::{BufReader, BufRead};
 use crate::io::Error;
 use std::collections::HashMap;
@@ -131,8 +132,7 @@ impl<'a> IGESParser<'a> {
                 continue;
             }
 
-            if line.starts_with("G,") || line.starts_with("GLOBAL") {
-            }
+            if !line.starts_with("G,") { line.starts_with("GLOBAL"); }
 
             if line.starts_with('D') {
                 break;
@@ -184,7 +184,7 @@ impl<'a> IGESParser<'a> {
             .collect();
 
         let status_number = (
-            status_parts.get(0).copied().unwrap_or(0),
+            status_parts.first().copied().unwrap_or(0),
             status_parts.get(1).copied().unwrap_or(0),
             status_parts.get(2).copied().unwrap_or(0),
             status_parts.get(3).copied().unwrap_or(0),
@@ -224,13 +224,12 @@ impl<'a> IGESParser<'a> {
                 continue;
             }
 
-            if line.starts_with('P') {
-                if current_de_index < self.directory_entries.len() {
+            if line.starts_with('P')
+                && current_de_index < self.directory_entries.len() {
                     let params = self.parse_parameter_data_line(line);
                     self.parameter_data.insert(current_de_index, params);
                     current_de_index += 1;
                 }
-            }
 
             if line.starts_with('T') {
                 break;
@@ -350,7 +349,7 @@ impl<'a> IGESParser<'a> {
         Some(Point::new(x, y, z))
     }
 
-    fn parse_point(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_point(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         let point = self.get_point_param(params, 1)?;
         let entity = Entity::new(
             EntityType::Point,
@@ -359,7 +358,7 @@ impl<'a> IGESParser<'a> {
         Some(entity)
     }
 
-    fn parse_line(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_line(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         if params.len() < 7 {
             let line = Line::new(Point::origin(), Point::new(1.0, 0.0, 0.0));
             return Some(Entity::new(EntityType::Line, EntityGeometry::Line(line)));
@@ -379,8 +378,8 @@ impl<'a> IGESParser<'a> {
         }
 
         let center = self.get_point_param(params, 1)?;
-        let z_axis = self.get_point_param(params, 7)?;
-        let x_axis = self.get_point_param(params, 4)?;
+        let _z_axis = self.get_point_param(params, 7)?;
+        let _x_axis = self.get_point_param(params, 4)?;
         let radius = self.get_f64_param(params, 10)?;
 
         let start_angle = if entry.form == 1 {
@@ -399,7 +398,7 @@ impl<'a> IGESParser<'a> {
         Some(Entity::new(EntityType::Arc, EntityGeometry::Arc(arc)))
     }
 
-    fn parse_conic_arc(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_conic_arc(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         if params.len() < 13 {
             let ellipse = Ellipse::new(Point::origin(), 1.0, 0.5, 0.0);
             return Some(Entity::new(EntityType::Ellipse, EntityGeometry::Ellipse(ellipse)));
@@ -413,19 +412,19 @@ impl<'a> IGESParser<'a> {
         Some(Entity::new(EntityType::Ellipse, EntityGeometry::Ellipse(ellipse)))
     }
 
-    fn parse_parametric_spline_curve(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_parametric_spline_curve(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         self.parse_b_spline_common(params)
     }
 
-    fn parse_parametric_spline_surface(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_parametric_spline_surface(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         self.parse_nurbs_common(params)
     }
 
-    fn parse_nurbs_curve(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_nurbs_curve(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         self.parse_b_spline_common(params)
     }
 
-    fn parse_nurbs_surface(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_nurbs_surface(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         self.parse_nurbs_common(params)
     }
 
@@ -469,27 +468,27 @@ impl<'a> IGESParser<'a> {
         Some(Entity::new(EntityType::NURBS, EntityGeometry::NURBS(nurbs)))
     }
 
-    fn parse_surface_of_revolution(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_surface_of_revolution(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         self.parse_nurbs_common(params)
     }
 
-    fn parse_tabulated_cylinder(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_tabulated_cylinder(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         self.parse_nurbs_common(params)
     }
 
-    fn parse_plane_surface(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_plane_surface(&self, _entry: &IGESDirectoryEntry, _params: &[String]) -> Option<Entity> {
         None
     }
 
-    fn parse_plane(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_plane(&self, _entry: &IGESDirectoryEntry, _params: &[String]) -> Option<Entity> {
         None
     }
 
-    fn parse_ruled_solid(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_ruled_solid(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         self.parse_nurbs_common(params)
     }
 
-    fn parse_curve_on_surface(&self, entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
+    fn parse_curve_on_surface(&self, _entry: &IGESDirectoryEntry, params: &[String]) -> Option<Entity> {
         self.parse_b_spline_common(params)
     }
 
@@ -511,7 +510,7 @@ impl<'a> IGESParser<'a> {
         for (idx, entry) in self.directory_entries.iter().enumerate() {
             let params = self.parameter_data.get(&idx).cloned().unwrap_or_default();
 
-            if let Some(entity) = self.create_entity(&entry, &params) {
+            if let Some(entity) = self.create_entity(entry, &params) {
                 doc.add_entity(entity);
             }
         }
@@ -575,7 +574,7 @@ impl crate::io::Importer for IGESImporter {
             content.push_str(&line_content);
             content.push('\n');
         }
-        self.parse_file(&content).map_err(|e| Error::ParseError(e))
+        self.parse_file(&content).map_err(Error::ParseError)
     }
 
     fn import_from_bytes(&self, data: &[u8], extension: &str) -> Result<Document, Error> {
@@ -584,7 +583,7 @@ impl crate::io::Importer for IGESImporter {
         }
 
         let content = String::from_utf8_lossy(data);
-        self.parse_file(&content).map_err(|e| Error::ParseError(e))
+        self.parse_file(&content).map_err(Error::ParseError)
     }
 }
 

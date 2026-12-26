@@ -86,6 +86,7 @@ impl GripPoint {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct GripHotSpot {
     pub grip_points: Vec<GripPoint>,
     pub active_grip: Option<usize>,
@@ -94,17 +95,6 @@ pub struct GripHotSpot {
     pub preview_entities: Vec<super::super::data_structure::Entity>,
 }
 
-impl Default for GripHotSpot {
-    fn default() -> Self {
-        Self {
-            grip_points: Vec::new(),
-            active_grip: None,
-            base_point: None,
-            drag_point: None,
-            preview_entities: Vec::new(),
-        }
-    }
-}
 
 impl GripHotSpot {
     pub fn new() -> Self {
@@ -158,6 +148,7 @@ pub trait GripEditHandler {
     fn get_preview(&self, entity: &super::super::data_structure::Entity, grip_index: usize, new_position: crate::geometry::Point) -> Option<super::super::data_structure::Entity>;
 }
 
+#[allow(dead_code)]
 pub struct GripManager {
     grip_hotspots: std::collections::HashMap<super::super::data_structure::ObjectId, GripHotSpot>,
     active_entity: Option<super::super::data_structure::ObjectId>,
@@ -318,7 +309,7 @@ impl GripManager {
 
     fn extract_line(&self, entity: &super::super::data_structure::Entity) -> Option<super::super::geometry::Line> {
         if let super::super::data_structure::EntityGeometry::Line(line) = &entity.geometry {
-            Some(line.clone())
+            Some(*line)
         } else {
             None
         }
@@ -326,7 +317,7 @@ impl GripManager {
 
     fn extract_circle(&self, entity: &super::super::data_structure::Entity) -> Option<super::super::geometry::Circle> {
         if let super::super::data_structure::EntityGeometry::Circle(circle) = &entity.geometry {
-            Some(circle.clone())
+            Some(*circle)
         } else {
             None
         }
@@ -334,7 +325,7 @@ impl GripManager {
 
     fn extract_arc(&self, entity: &super::super::data_structure::Entity) -> Option<super::super::geometry::Arc> {
         if let super::super::data_structure::EntityGeometry::Arc(arc) = &entity.geometry {
-            Some(arc.clone())
+            Some(*arc)
         } else {
             None
         }

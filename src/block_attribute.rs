@@ -247,8 +247,10 @@ impl Default for BlockTableRecord {
 
 /// 图纸单位：描述文档线性长度的单位，`conversion_factor` 给出到毫米的换算系数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum DrawingUnit {
     /// 无单位：数值原样使用，换算系数为 1.0。
+    #[default]
     Unitless,
     /// 英寸（系数 25.4）。
     Inches,
@@ -290,11 +292,6 @@ pub enum DrawingUnit {
     Parsecs,
 }
 
-impl Default for DrawingUnit {
-    fn default() -> Self {
-        DrawingUnit::Unitless
-    }
-}
 
 impl DrawingUnit {
     /// 返回该单位到毫米的换算系数；`Unitless` 与 `Millimeters` 均为 1.0，调用方据此换算长度。
@@ -339,8 +336,10 @@ impl DrawingUnit {
 
 /// 块单位：块的归一化长度单位，仅保留常用单位，用于块与图纸之间的换算。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum BlockUnit {
     /// 无单位。
+    #[default]
     Unitless,
     /// 英寸（也用于英尺、英里等英制图纸单位）。
     Inches,
@@ -354,11 +353,6 @@ pub enum BlockUnit {
     Meters,
 }
 
-impl Default for BlockUnit {
-    fn default() -> Self {
-        BlockUnit::Unitless
-    }
-}
 
 impl BlockUnit {
     /// 把图纸单位归一化为块单位：Inches/Feet/Miles 归为 `Inches`，毫米、厘米、米各自对应同名单位，
@@ -770,7 +764,7 @@ mod tests {
 
     #[test]
     fn test_block_table_record() {
-        let mut record = BlockTableRecord::new("TestBlock");
+        let record = BlockTableRecord::new("TestBlock");
         assert_eq!(record.name, "TestBlock");
         assert!(record.object_count() == 0);
     }

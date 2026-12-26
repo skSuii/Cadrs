@@ -6,7 +6,6 @@
 
 use uuid::Uuid;
 use std::fmt;
-use rand::Rng;
 
 /// 对象的全局唯一标识，内部为 128 位 UUID。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

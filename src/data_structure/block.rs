@@ -5,7 +5,6 @@
 //! 文档的实体表统计，须经由块参照展开后才出现在图纸上。
 
 use super::entity_id::ObjectId;
-use super::layer::Layer;
 use super::super::geometry::Point;
 use super::entity::Entity;
 

@@ -3,8 +3,10 @@ use std::fmt;
 
 /// 选择方式，决定如何由拾取点（世界坐标）构造选择结果。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum SelectionMode {
     /// 点选：命中拾取点的单个实体。
+    #[default]
     Point,
     /// 窗口选择：只选中完全落在选择框内的实体，相交但未全含者不算。
     Window,
@@ -24,11 +26,6 @@ pub enum SelectionMode {
     None,
 }
 
-impl Default for SelectionMode {
-    fn default() -> Self {
-        SelectionMode::Point
-    }
-}
 
 /// 选择操作选项，用于调整后续选择行为。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -50,6 +47,7 @@ pub enum SelectionOption {
 /// 各字段为空表示该维度不加限制；多个维度同时给出时按「与」关系判定，
 /// 任一维不满足即整体不匹配。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct SelectionFilter {
     /// 允许的实体类型名，需与 `EntityType` 的调试名一致（如 `"Line"`）；空表示不限。
     pub entity_types: Vec<String>,
@@ -61,16 +59,6 @@ pub struct SelectionFilter {
     pub linetypes: Vec<String>,
 }
 
-impl Default for SelectionFilter {
-    fn default() -> Self {
-        Self {
-            entity_types: Vec::new(),
-            layers: Vec::new(),
-            colors: Vec::new(),
-            linetypes: Vec::new(),
-        }
-    }
-}
 
 impl SelectionFilter {
     /// 创建不做任何限制的过滤器（各字段为空，可匹配任意实体）。
@@ -369,7 +357,7 @@ impl SelectionManager {
     }
 
     pub fn get_selection_preview(&self) -> Option<&[super::super::data_structure::ObjectId]> {
-        self.selection_preview.as_ref().map(|v| v.as_slice())
+        self.selection_preview.as_deref()
     }
 
     pub fn confirm_selection(&mut self) {

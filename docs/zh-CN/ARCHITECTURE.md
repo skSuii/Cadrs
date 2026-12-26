@@ -107,7 +107,7 @@ flowchart TB
 
 | 层 | 职责 | 模块 |
 |----|------|------|
-| 应用与扩展层 | 面向宿主应用的入口：插件注册与执行、命令调度、撤销历史与性能工具 | `api`、`command`、`history`、`performance` |
+| 应用与扩展层 | 面向应用的入口：插件注册与执行、命令调度、撤销历史与性能工具 | `api`、`command`、`history`、`performance` |
 | 交互与编辑层 | 把用户输入转换为对文档的选择与修改：选择、捕捉、夹点、变换工具、栅格/正交、图层管理、线型、编组 | `selection`、`snap`、`grip_editor`、`edit`、`grid`、`layer`、`line_type`、`group` |
 | 标注与注释对象层 | 独立的标注/注释数据模型与生成逻辑，可转换为 `Entity` 或绘制指令 | `dimension`、`text`、`geometric_tolerance`、`hatch`、`multileader`、`welding_symbol`、`surface_texture`、`block_attribute`、`dynamic_block`、`parameter` |
 | 核心模型层 | 图纸文档模型、几何图元与算法、数学设施、约束求解、空间索引与测量 | `data_structure`、`geometry`、`math`、`constraint`、`spatial`、`measurement` |
@@ -523,7 +523,7 @@ flowchart LR
 
 ## 8. 命令、撤销与事务时序
 
-`command` 模块提供 `Command` trait、`CommandRegistry`、`CommandManager` 与 `CommandHistory`；`history` 模块提供独立的 `HistoryManager`、`DocumentHistoryManager` 与 `OpHistory`。`CommandManager` 本身不自动写历史，撤销信息由命令实现或宿主调用方记录。
+`command` 模块提供 `Command` trait、`CommandRegistry`、`CommandManager` 与 `CommandHistory`；`history` 模块提供独立的 `HistoryManager`、`DocumentHistoryManager` 与 `OpHistory`。`CommandManager` 本身不自动写历史，撤销信息由命令实现或应用调用方记录。
 
 ```mermaid
 sequenceDiagram
