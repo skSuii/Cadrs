@@ -371,6 +371,18 @@ impl RenderBackend for OpenGLRenderer {
     fn get_framebuffer(&mut self) -> Option<&mut RenderBuffer> {
         None
     }
+
+    fn get_capabilities(&self) -> BackendCapabilities {
+        BackendCapabilities {
+            max_texture_size: 16384,
+            supports_shaders: true,
+            supports_anti_aliasing: true,
+            supports_hardware_acceleration: true,
+            max_vertex_count: 10000000,
+            supports_geometry_shader: true,
+            supports_compute_shader: true,
+        }
+    }
 }
 
 #[cfg(test)]

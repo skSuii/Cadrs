@@ -794,34 +794,20 @@ impl RenderBackend for MetalRenderer {
     }
 }
 
-/// Linux/FreeBSD OpenGL 后端骨架：保存 glutin 上下文、窗口表面与顶点数组、着色器等对象编号。
-/// `new` 通过零值初始化上下文与表面，仅作占位；所有绘制方法为空实现，`is_available` 恒为 `false`。
+/// Linux/FreeBSD OpenGL 后端占位实现：不持有上下文资源，`is_available` 恒为 false。
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub struct OpenGLRenderer {
     width: usize,
     height: usize,
-    context: glutin::context::PossiblyCurrentContext,
-    surface: glutin::surface::Surface<glutin::surface::Window>,
-    vertex_array: Option<gl::types::GLuint>,
-    vertex_buffer: Option<gl::types::GLuint>,
-    shader_program: Option<gl::types::GLuint>,
-    texture: Option<gl::types::GLuint>,
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 impl OpenGLRenderer {
-    /// 创建后端实例：尺寸 800×600 像素，上下文与表面为零值占位（不可直接使用），
-    /// 不创建窗口、不加载 OpenGL 函数。
+    /// 创建后端占位实例：尺寸 800×600 像素，不创建窗口、上下文或 OpenGL 资源。
     pub fn new() -> Self {
         Self {
             width: 800,
             height: 600,
-            context: unsafe { std::mem::zeroed() },
-            surface: unsafe { std::mem::zeroed() },
-            vertex_array: None,
-            vertex_buffer: None,
-            shader_program: None,
-            texture: None,
         }
     }
 }
