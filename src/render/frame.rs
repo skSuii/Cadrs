@@ -498,19 +498,28 @@ fn push_grid(prims: &mut Vec<Primitive>, vp: &Viewport, step: f64, light_bg: boo
 /// 把文档转换为显示列表。
 ///
 /// 处理流程：按图层可见性过滤（隐藏/冻结图层跳过、锁定图层正常显示）→ 可选的图层白名单 →
-/// 第一遍输出全部填充（实心/图案填充底色、文字轮廓、标注箭头），第二遍输出线稿（实体描边、
-/// 图案填充线、点标记）与选中高亮，保证线稿永远压住填充。实体按 id 字符串排序保证确定性。
-/// 曲线实体的描边会按实体/图层的 `linetype` 属性附带屏幕空间虚线节距（`dash`）。
-/// 叠加层顺序：选中高亮描边（`role=Selection`）紧跟对应实体之后，其后是夹点（`Grip`）、
-/// 捕捉标记（`Snap`）；栅格与坐标轴最先绘制、位于几何之下。
+/// 按图层 `z` 分组从底到顶输出；组内固定三遍：① 填充（实心/图案填充底色、文字轮廓、标注
+/// 箭头）→ ② 图案填充线 → ③ 线稿（实体描边、文字、标注线）与选中高亮，保证线稿永远压住
+/// 填充。实体按 id 字符串排序保证确定性；实体较多的分组会分块后由多个线程并行转换，输出
+/// 顺序与单线程完全一致。曲线实体的描边会按实体/图层的 `linetype` 属性附带屏幕空间虚线
+/// 节距（`dash`）。叠加层顺序：选中高亮描边（`role=Selection`）紧跟对应实体之后，其后是
+/// 夹点（`Grip`）、捕捉标记（`Snap`）；栅格与坐标轴最先绘制、位于几何之下。
 /// `opts.background` 只记录在帧里并由 SVG/位图出口绘制，不影响图元列表。
 pub fn build_frame(doc: &Document, opts: &FrameOptions) -> Frame {
+    build_frame_with_bbox(doc, opts, None)
+}
+
+/// 与 [`build_frame`] 相同，但可传入预先算好的世界坐标包围盒 `bbox_world`。
+///
+/// 求包围盒本身要遍历并细分所有实体；渲染管线已经算过一次时传 `Some` 可避免重复计算，
+/// 传 `None` 时内部调用 [`document_bbox`]。
+pub fn build_frame_with_bbox(doc: &Document, opts: &FrameOptions, bbox_world: Option<(Point, Point)>) -> Frame {
     let width = opts.width.max(1);
     let height = opts.height.max(1);
     let mut vp = opts.viewport;
     vp.size = (width as f64, height as f64);
 
-    let bbox_world = document_bbox(doc);
+    let bbox_world = bbox_world.or_else(|| document_bbox(doc));
     let light_bg = is_light_bg(opts.background);
     let mut prims: Vec<Primitive> = Vec::new();
 
@@ -519,20 +528,11 @@ pub fn build_frame(doc: &Document, opts: &FrameOptions) -> Frame {
     }
 
     let selected: HashSet<&ObjectId> = opts.selection.iter().collect();
-    struct Item<'a> {
-        ent: &'a Entity,
-        layer: Option<&'a Layer>,
-        lname: String,
-        ink: [u8; 3],
-        wpx: f32,
-        eid: ObjectId,
-        /// 图层绘制次序（layer 属性 `z`，缺省 0）：z 大的图层整体压在 z 小的图层之上。
-        z: f64,
-    }
-    let mut source: Vec<&Entity> = doc.entities().values().collect();
-    source.sort_by_key(|e| e.id.to_string());
-    let mut items: Vec<Item> = Vec::with_capacity(source.len());
-    for ent in source {
+    // 先按 id 字符串排好序（每个 id 只格式化一次）；后面按 z 稳定排序即可保持组内 id 次序。
+    let mut source: Vec<(&Entity, String)> = doc.entities().values().map(|e| (e, e.id.to_string())).collect();
+    source.sort_by(|a, b| a.1.cmp(&b.1));
+    let mut items: Vec<BuildItem> = Vec::with_capacity(source.len());
+    for (ent, _) in source {
         let layer = doc.get_layer(&ent.layer_id);
         if let Some(l) = layer {
             if !l.is_visible() {
@@ -557,72 +557,153 @@ pub fn build_frame(doc: &Document, opts: &FrameOptions) -> Frame {
             .and_then(|l| l.property("z"))
             .and_then(|s| s.trim().parse::<f64>().ok())
             .unwrap_or(0.0);
-        items.push(Item { ent, layer, lname, ink, wpx, eid: ent.id.clone(), z });
+        items.push(BuildItem { ent, layer, lname, ink, wpx, eid: ent.id.clone(), z });
     }
-    items.sort_by(|a, b| {
-        a.z.partial_cmp(&b.z)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.eid.to_string().cmp(&b.eid.to_string()))
-    });
+    // 稳定排序：z 相同的实体保持上面的 id 次序
+    items.sort_by(|a, b| a.z.partial_cmp(&b.z).unwrap_or(std::cmp::Ordering::Equal));
 
     // 按图层 z 值分组，从底到顶依次输出；每组内部固定三遍：
     // ① 填充（实心 Hatch / Solid / 文字轮廓）→ ② 图案填充线 → ③ 线稿、文字、标注线与选中高亮。
     // 这样低 z 图层（地板/地毯）的花纹会被高 z 图层（家具/墙体）的实心填充盖住，而组内线稿永远压住填充。
+    // 每个实体先独立转换成 (填充, 图案线, 线稿) 三组图元（实体较多时分块并行），再按 z 分组
+    // 组装：组间顺序与组内「填充→图案线→线稿」顺序和单线程完全一致，输出确定性不变。
+    let threads = crate::performance::parallel::num_threads();
+    let mut per_item: Vec<ItemPrims> = if items.len() >= 48 && threads > 1 {
+        let chunk = items.len().div_ceil(threads * 4).max(8);
+        let batcher = crate::performance::parallel::ParallelBatcher::new(chunk).with_threads(threads);
+        let parts = batcher.process_batches(&items, |c| build_items_chunk(doc, &vp, &selected, c));
+        let mut flat = Vec::with_capacity(items.len());
+        for p in parts {
+            flat.extend(p);
+        }
+        flat
+    } else {
+        items.iter().map(|it| build_item_prims(doc, &vp, &selected, it)).collect()
+    };
     let mut start = 0usize;
-    while start < items.len() {
+    while start < per_item.len() {
+        let z = per_item[start].z;
         let mut end = start + 1;
-        while end < items.len() && items[end].z == items[start].z {
+        while end < per_item.len() && per_item[end].z == z {
             end += 1;
         }
-        let group = &items[start..end];
+        for p in &mut per_item[start..end] {
+            prims.append(&mut p.fills);
+        }
+        for p in &mut per_item[start..end] {
+            prims.append(&mut p.hatches);
+        }
+        for p in &mut per_item[start..end] {
+            prims.append(&mut p.lines);
+        }
+        start = end;
+    }
 
-        // ① 填充
-        for it in group {
-            let eid = Some(it.eid.clone());
-            for (rings, color_override) in entity_fill_rings_in(doc, it.ent) {
-                if rings.is_empty() || rings[0].len() < 3 {
-                    continue;
+    if opts.grips {
+        let mut ids: Vec<&ObjectId> = opts.selection.iter().collect();
+        ids.sort_by_key(|id| id.to_string());
+        for id in ids {
+            if let Some(ent) = doc.get_entity(id) {
+                if let Some(layer) = doc.get_layer(&ent.layer_id) {
+                    if !layer.is_visible() {
+                        continue;
+                    }
                 }
-                let polygon: Vec<[f64; 2]> = rings[0].iter().map(|p| to_screen(&vp, *p)).collect();
-                let holes: Vec<Vec<[f64; 2]>> = rings[1..]
-                    .iter()
-                    .filter(|r| r.len() >= 3)
-                    .map(|r| r.iter().map(|p| to_screen(&vp, *p)).collect())
-                    .collect();
-                prims.push(Primitive::Fill {
-                    polygon,
-                    holes,
-                    color: color_override.map(|(r, g, b)| [r, g, b]).unwrap_or(it.ink),
-                    layer: Some(it.lname.clone()),
-                    entity: eid.clone(),
-                });
+                for p in grip_points(ent) {
+                    prims.push(Primitive::Marker {
+                        at: to_screen(&vp, p),
+                        kind: MarkerKind::Grip,
+                        entity: Some(id.clone()),
+                    });
+                }
             }
         }
+    }
 
-        // ② 图案填充线（ANSI31 等非实心 Hatch）
-        for it in group {
-            let ent = it.ent;
-            let eid = Some(it.eid.clone());
-            for (pts, _) in entity_hatch_patterns_in(doc, ent) {
-                if pts.len() < 2 {
-                    continue;
-                }
-                let spoints: Vec<[f64; 2]> = pts.iter().map(|p| to_screen(&vp, *p)).collect();
-                prims.push(Primitive::Stroke {
-                    points: spoints,
-                    closed: false,
-                    color: it.ink,
-                    width_px: it.wpx.min(1.5),
-                    layer: Some(it.lname.clone()),
-                    entity: eid.clone(),
-                    role: PrimitiveRole::Geometry,
-                    dash: None,
-                });
+    if let Some(sm) = &opts.snap_marker {
+        let p = Point::new2d(sm.at[0], sm.at[1]);
+        prims.push(Primitive::Marker {
+            at: to_screen(&vp, p),
+            kind: sm.kind,
+            entity: None,
+        });
+    }
+
+    Frame { width, height, viewport: vp, bbox_world, background: opts.background, primitives: prims }
+}
+
+/// 构建帧时按 z 分组前的实体条目。
+struct BuildItem<'a> {
+    ent: &'a Entity,
+    layer: Option<&'a Layer>,
+    lname: String,
+    ink: [u8; 3],
+    wpx: f32,
+    eid: ObjectId,
+    /// 图层绘制次序（layer 属性 `z`，缺省 0）：z 大的图层整体压在 z 小的图层之上。
+    z: f64,
+}
+
+/// 单个实体转换出的三类图元（组装时按 z 分组，再按「① 填充 → ② 图案线 → ③ 线稿」输出）。
+struct ItemPrims {
+    z: f64,
+    fills: Vec<Primitive>,
+    hatches: Vec<Primitive>,
+    lines: Vec<Primitive>,
+}
+
+/// 把单个实体转换成 (填充, 图案线, 线稿) 三组图元。
+/// 纯函数（只读 `doc` / `vp` / `selected`），可安全地在多个线程中并行调用。
+fn build_item_prims(doc: &Document, vp: &Viewport, selected: &HashSet<&ObjectId>, it: &BuildItem<'_>) -> ItemPrims {
+    let mut out = ItemPrims { z: it.z, fills: Vec::new(), hatches: Vec::new(), lines: Vec::new() };
+
+    // ① 填充
+    {
+        let eid = Some(it.eid.clone());
+        for (rings, color_override) in entity_fill_rings_in(doc, it.ent) {
+            if rings.is_empty() || rings[0].len() < 3 {
+                continue;
             }
+            let polygon: Vec<[f64; 2]> = rings[0].iter().map(|p| to_screen(vp, *p)).collect();
+            let holes: Vec<Vec<[f64; 2]>> = rings[1..]
+                .iter()
+                .filter(|r| r.len() >= 3)
+                .map(|r| r.iter().map(|p| to_screen(vp, *p)).collect())
+                .collect();
+            out.fills.push(Primitive::Fill {
+                polygon,
+                holes,
+                color: color_override.map(|(r, g, b)| [r, g, b]).unwrap_or(it.ink),
+                layer: Some(it.lname.clone()),
+                entity: eid.clone(),
+            });
         }
+    }
 
-        // ③ 线稿、文字、标注线与选中高亮
-        for it in group {
+    // ② 图案填充线（ANSI31 等非实心 Hatch）
+    {
+        let ent = it.ent;
+        let eid = Some(it.eid.clone());
+        for (pts, _) in entity_hatch_patterns_in(doc, ent) {
+            if pts.len() < 2 {
+                continue;
+            }
+            let spoints: Vec<[f64; 2]> = pts.iter().map(|p| to_screen(vp, *p)).collect();
+            out.hatches.push(Primitive::Stroke {
+                points: spoints,
+                closed: false,
+                color: it.ink,
+                width_px: it.wpx.min(1.5),
+                layer: Some(it.lname.clone()),
+                entity: eid.clone(),
+                role: PrimitiveRole::Geometry,
+                dash: None,
+            });
+        }
+    }
+
+    // ③ 线稿、文字、标注线与选中高亮
+    {
         let ent = it.ent;
         let eid = Some(it.eid.clone());
         // 文字、标注、填充与点不使用虚线样式（线型只作用于线框几何）
@@ -671,10 +752,10 @@ pub fn build_frame(doc: &Document, opts: &FrameOptions) -> Frame {
             // 点实体：单点折线无法描边，改画一个屏幕空间的小实心菱点（半径 2.2px），
             // 这样 render / SVG / Frame 显示列表都能看见点。
             if pts.len() == 1 {
-                let [cx, cy] = to_screen(&vp, pts[0]);
+                let [cx, cy] = to_screen(vp, pts[0]);
                 let r = 2.2_f64;
                 let dot: Vec<[f64; 2]> = vec![[cx, cy - r], [cx + r, cy], [cx, cy + r], [cx - r, cy]];
-                prims.push(Primitive::Fill {
+                out.lines.push(Primitive::Fill {
                     polygon: dot,
                     holes: Vec::new(),
                     color: it.ink,
@@ -690,7 +771,7 @@ pub fn build_frame(doc: &Document, opts: &FrameOptions) -> Frame {
                         [cx - r2, cy],
                         [cx, cy - r2],
                     ];
-                    prims.push(Primitive::Stroke {
+                    out.lines.push(Primitive::Stroke {
                         points: ring,
                         closed: false,
                         color: SELECTION_COLOR,
@@ -703,8 +784,8 @@ pub fn build_frame(doc: &Document, opts: &FrameOptions) -> Frame {
                 }
                 continue;
             }
-            let spoints: Vec<[f64; 2]> = pts.iter().map(|p| to_screen(&vp, *p)).collect();
-            prims.push(Primitive::Stroke {
+            let spoints: Vec<[f64; 2]> = pts.iter().map(|p| to_screen(vp, *p)).collect();
+            out.lines.push(Primitive::Stroke {
                 points: spoints,
                 closed: *closed,
                 color: it.ink,
@@ -715,8 +796,8 @@ pub fn build_frame(doc: &Document, opts: &FrameOptions) -> Frame {
                 dash: dash.clone(),
             });
             if selected.contains(&ent.id) {
-                let highlight: Vec<[f64; 2]> = pts.iter().map(|p| to_screen(&vp, *p)).collect();
-                prims.push(Primitive::Stroke {
+                let highlight: Vec<[f64; 2]> = pts.iter().map(|p| to_screen(vp, *p)).collect();
+                out.lines.push(Primitive::Stroke {
                     points: highlight,
                     closed: *closed,
                     color: SELECTION_COLOR,
@@ -728,41 +809,13 @@ pub fn build_frame(doc: &Document, opts: &FrameOptions) -> Frame {
                 });
             }
         }
-        }
-        start = end;
     }
+    out
+}
 
-    if opts.grips {
-        let mut ids: Vec<&ObjectId> = opts.selection.iter().collect();
-        ids.sort_by_key(|id| id.to_string());
-        for id in ids {
-            if let Some(ent) = doc.get_entity(id) {
-                if let Some(layer) = doc.get_layer(&ent.layer_id) {
-                    if !layer.is_visible() {
-                        continue;
-                    }
-                }
-                for p in grip_points(ent) {
-                    prims.push(Primitive::Marker {
-                        at: to_screen(&vp, p),
-                        kind: MarkerKind::Grip,
-                        entity: Some(id.clone()),
-                    });
-                }
-            }
-        }
-    }
-
-    if let Some(sm) = &opts.snap_marker {
-        let p = Point::new2d(sm.at[0], sm.at[1]);
-        prims.push(Primitive::Marker {
-            at: to_screen(&vp, p),
-            kind: sm.kind,
-            entity: None,
-        });
-    }
-
-    Frame { width, height, viewport: vp, bbox_world, background: opts.background, primitives: prims }
+/// 并行批处理的工作单元：处理一段连续实体，返回与输入等长、同顺序的每实体图元。
+fn build_items_chunk(doc: &Document, vp: &Viewport, selected: &HashSet<&ObjectId>, chunk: &[BuildItem<'_>]) -> Vec<ItemPrims> {
+    chunk.iter().map(|it| build_item_prims(doc, vp, selected, it)).collect()
 }
 
 // ---------------- 出口 ----------------

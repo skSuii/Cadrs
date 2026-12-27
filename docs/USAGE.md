@@ -199,6 +199,73 @@ the C ABI (`cadrs_frame`).
 | `frame.paint(&mut dyn Renderer)` | Immediate-mode replay into any backend implementing the `render::renderer::Renderer` trait (`initialize`, `clear`, `draw_line`, `draw_circle`, `draw_arc`, `draw_polyline`, `draw_point`, `draw_text`, `draw_text_enhanced`, `present`, `flush`). |
 | `frame.primitives` | Direct access for retained-mode / GPU batch upload. |
 
+#### Live preview (`cadrs::preview`), terminal frames (`render::terminal`) and multithreaded rendering
+
+Live preview is a **library API**, not a CLI command (the CLI only writes static frames via
+`cadrs render` / `cadrs frame`). `cadrs::preview` builds on the same `Frame` → software rasterizer
+pipeline as PNG export and gives host programs two options:
+
+```rust
+use cadrs::preview::{open_in_browser, render_ansi, LiveSvgWatcher, PreviewOptions};
+
+// One-shot ANSI frame (100 cols × 30 rows = 100×60 pixels) for terminal UIs or CI logs.
+let ansi = render_ansi(&file, 100, 30, &PreviewOptions::default())?;
+
+// Live vector SVG: every change of the drawing file rewrites `plan.live.svg` atomically and is
+// shown by `plan.live.html` (auto-refresh, wheel zoom, drag pan, double-click reset).
+let mut watcher = LiveSvgWatcher::new("plan.cad.json", "plan.live.svg", PreviewOptions::default())
+    .with_size(1680, 1200)   // default 1680×1200
+    .with_interval_ms(200);  // default 200 ms, min 20 ms
+if watcher.poll()?.is_some() {
+    let _ = open_in_browser(watcher.html_path()); // system default browser, needs a desktop session
+}
+watcher.run(
+    |frame| println!("frame #{} · {} entities · {:.1} ms", frame.frame_index, frame.entities, frame.render_ms),
+    |err| eprintln!("preview error: {}", err.message),
+    || true, // return false from your host loop to stop
+);
+```
+
+- `PreviewOptions { view, background, padding, grid, grid_step, color_by_layer, truecolor, line_width, clear_eol }`
+  (`Default`: white background, padding 12, extents view, layer colours, 24-bit colour, no grid).
+  `view: Some("window:x,y,w,h")` reuses the same view strings as `--view`.
+- `render_svg(&file, width, height, &opts)` returns a crisp vector SVG string for one frame;
+  `live_viewer_html` / `write_live_viewer_html` build the auto-refreshing `.html` viewer page by
+  hand, and `open_in_browser(html_path)` launches the system default browser.
+- `LiveSvgWatcher::poll()` is non-blocking: it returns `Ok(None)` when the drawing is missing or
+  unchanged, `Ok(Some(LiveFrame))` after re-rendering (first success also writes the HTML page),
+  and `Err` on read/render/write failure (the previous SVG is kept and the same file revision is
+  not retried until the file changes again). `LiveFrame` carries `drawing_path`, `svg_path`,
+  `html_path`, `width`, `height`, `entities`, `svg_bytes`, `render_ms`, `html_written` and
+  `frame_index`. `run(on_frame, on_error, keep_running)` is the blocking loop (errors are
+  deduplicated until the next successful frame).
+- `cadrs::render::terminal` remains the low-level ANSI encoder: `frame_to_ansi(&frame, &topts)` /
+  `render_to_ansi(&doc, &fopts, &topts)` / `rgb_to_ansi(...)`, configured by
+  `TerminalOptions { cols, rows, background, truecolor, supersample, line_width, clear_eol }`.
+  Each character cell is `▀` (upper half block): foreground = upper pixel, background = lower
+  pixel, so `cols × rows` cells show `cols × (rows × 2)` pixels. `truecolor: true` emits 24-bit
+  SGR (`38;2;r;g;b` / `48;2;r;g;b`); `false` falls back to 256-color (`38;5;n` / `48;5;n`,
+  grayscale ramp 232..255 + 6×6×6 cube). Identical neighbouring colors are emitted once per row;
+  each row ends with `\x1b[0m` (plus `\x1b[K` when `clear_eol` is set for in-place refreshes).
+  `TerminalOptions::pixel_size()` gives the `(width, height)` to pass to `FrameOptions::new`.
+
+**Multithreading.** `Frame` construction, `document_bbox`, rasterization and downsampling run in
+parallel on all available cores by default (`std::thread::scope`, no extra dependencies):
+
+- `cadrs::performance::parallel::num_threads()` — worker count: `CADRS_THREADS=N` overrides it
+  (`1` = single-threaded); otherwise `std::thread::available_parallelism()`.
+- `build_frame` parallelizes per-entity primitive extraction once a frame has ≥ 48 entities;
+  `document_bbox` parallelizes above ≥ 64 entities; the rasterizer splits the canvas into
+  horizontal strips (≥ 120 000 supersampled pixels and ≥ 8 primitives) and the downsampler works
+  per output row (≥ 100 000 output pixels).
+- The parallel pipeline is **deterministic**: `CADRS_THREADS=1` and `CADRS_THREADS=16` produce
+  byte-identical RGB buffers and PNG files (covered by unit tests).
+- Use `build_frame_with_bbox(&doc, &opts, Some((min, max)))` (from `cadrs::render::frame`) when
+  you already computed `document_bbox`, to avoid a second traversal.
+- Persistent files store undo/redo snapshots lazily: opening a drawing does not parse history
+  snapshots, and each mutating command re-serializes only the current document (`SnapshotStack`
+  in `cadrs::app`).
+
 #### Interaction (screen-space pick / box-select / osnap)
 
 `cadrs::interaction` works in **screen pixels** using the same `Viewport` you passed to `FrameOptions`:

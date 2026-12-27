@@ -5,7 +5,7 @@ backend-independent display list, screen-space pick/box-select/osnap, a C ABI an
 agents can drive.
 
 [![CI](https://github.com/sksuii/cadrs/actions/workflows/ci.yml/badge.svg)](https://github.com/sksuii/cadrs/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-2026.0.1226-blue)
+![version](https://img.shields.io/badge/version-2026.0.1227-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![rust](https://img.shields.io/badge/rust-2021-orange)
 
@@ -232,8 +232,10 @@ Cadrs is designed so an AI agent with only a shell can draft, edit, verify and e
    is atomic: on error you get `error.code`, `error.message`, `error.hint` and `error.op_index`,
    and the file is unchanged.
 3. **Verify** — `cadrs doc audit`, `cadrs query list/bbox/measure`, and a visual check via
-   `cadrs render … -o preview.png` (for multimodal agents) or `cadrs frame … --pretty` for exact
-   screen coordinates.
+   `cadrs render … -o preview.png` (for multimodal agents) or `-o preview.svg` (crisp vector) or
+   `cadrs frame … --pretty` for exact screen coordinates. Live preview while editing is not a CLI
+   command: it is the library API `cadrs::preview` (`render_ansi`, `render_svg`,
+   `LiveSvgWatcher`) for host programs that keep an ANSI terminal or a browser page in sync.
 4. **Deliver** — `.cad.json` + PNG/SVG preview + DXF export.
 
 ```text
@@ -356,6 +358,7 @@ flowchart LR
         SOLVE["constraint solver<br/>18 kinds · Gauss-Newton"]
         TESS["render::tessellation<br/>curves → screen polylines / fills"]
         FRAME["render::frame::build_frame<br/>FrameOptions → Frame"]
+        TERM["render::terminal / cadrs::preview<br/>ANSI frames · live SVG viewer (library API)"]
         INTER["interaction<br/>pick · box-select · osnap"]
         IO["io<br/>DXF · SVG · raster PNG/JPEG/WebP/BMP"]
         FFI["ffi<br/>C ABI cadrs_*"]
@@ -370,6 +373,7 @@ flowchart LR
     DOC --> TESS --> FRAME
     FRAME -- "Primitive::{Stroke, Fill, Marker}" --> UI
     FRAME --> IO
+    FRAME --> TERM
     UI -- "mouse · selection · snap marker" --> INTER
     INTER --> DOC
     UI -- "edit ops" --> OPS
@@ -385,8 +389,19 @@ Key design points:
   codes and undo semantics are identical everywhere.
 - **Renderer-agnostic display list.** `render::frame` produces screen-space `Stroke` / `Fill` /
   `Marker` primitives; applications choose their own back end. Built-in SVG and raster back ends
-  consume the same `Frame` (`Frame::to_svg`, `Frame::to_raster`), and `Frame::paint` bridges to
-  immediate-mode `Renderer` implementations.
+  consume the same `Frame` (`Frame::to_svg`, `Frame::to_raster`), `render::terminal` encodes the
+  same raster pipeline into ANSI truecolor half-block text, and `Frame::paint` bridges to
+  immediate-mode `Renderer` implementations. Live preview is a library API (`cadrs::preview`),
+  not a CLI command: `render_ansi` / `render_svg` produce a frame on demand, and `LiveSvgWatcher`
+  polls the drawing file, rewrites a vector SVG atomically and serves it through an
+  auto-refreshing `.html` viewer page (wheel zoom, drag pan, double-click reset).
+- **Multithreaded, deterministic rendering.** Frame building (≥ 48 entities), `document_bbox`
+  (≥ 64 entities), horizontal-strip rasterization and per-row downsampling use every core
+  (`std::thread::scope`, zero extra dependencies); `CADRS_THREADS=N` caps the worker count, and
+  1-thread vs N-thread output is byte-identical.
+- **Persistence cost decoupled from history depth.** Undo/redo snapshots inside `.cad.json` are
+  kept as compact raw JSON and parsed lazily: opening a drawing skips history parsing, a mutating
+  command re-serializes only the current document, and undo/redo hydrate one snapshot on demand.
 - **Drafting-grade primitives.** `render::tessellation` turns curves into strokes and fills, clips
   hatch pattern line families to entity boundaries (even-odd rings), expands dimension arrows and
   text outlines, and consults `text::outline_font` for non-Latin glyphs; the raster back end
@@ -410,7 +425,7 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (layered topology) and
 | [AGENTS.md](AGENTS.md) | AI-agent operating manual: golden rules, discovery, loops, recipes, error playbook, prompt template, known limits |
 | [API.md](API.md) | Module-by-module public API reference ([中文](docs/zh-CN/API.md)) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layered architecture & Mermaid topology diagrams ([中文](docs/zh-CN/ARCHITECTURE.md)) |
-| [CHANGELOG.md](CHANGELOG.md) | Release notes — `2026.0.1226` and earlier history |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes — `2026.0.1227` and earlier history |
 
 ---
 

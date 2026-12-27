@@ -24,7 +24,7 @@ pub struct CadDocument {
     inner: DrawingFile,
 }
 
-const VERSION_CSTR: &str = "2026.0.1226\0";
+const VERSION_CSTR: &str = "2026.0.1227\0";
 
 fn to_cstring_opt(s: String) -> *mut c_char {
     match CString::new(s) {

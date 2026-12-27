@@ -28,6 +28,8 @@ pub struct Cli {
 }
 
 #[derive(Subcommand, Debug)]
+// clap 命令行枚举只在进程入口构造一次，变体大小差异不影响热路径。
+#[allow(clippy::large_enum_variant)]
 pub enum Cmd {
     /// 文档：新建、摘要、改名/单位、体检、统计
     Doc(DocArgs),
@@ -210,6 +212,7 @@ impl Common {
 }
 
 #[derive(Subcommand, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum DrawCmd {
     /// 直线 --from X,Y --to X,Y
     Line {

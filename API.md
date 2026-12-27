@@ -94,7 +94,8 @@
 | `dynamic_block` | `DynamicBlock`, `BlockParameter`, `BlockAction`, `DynamicBlockManager` | Dynamic blocks |
 | `parameter` | `Parameter`, `ParameterManager`, `ParameterExpression` | Parameters and expressions |
 | `io` | `dxf`, `svg`, `eps`, `pdf`, `wmf`, `raster`, `step`, `iges`, `dwg`, `ImporterRegistry`, `ExporterRegistry` | Import / export |
-| `render` | `Viewport`, `tessellation`, `Renderer`, `RenderStyle`, `RenderQueue`, `RenderBackend`, `SVGRendererImpl` | Rendering and tessellation |
+| `render` | `Viewport`, `tessellation`, `Renderer`, `RenderStyle`, `RenderQueue`, `RenderBackend`, `SVGRendererImpl`, `frame::{build_frame, Frame, FrameOptions}`, `terminal::{frame_to_ansi, render_to_ansi, rgb_to_ansi, TerminalOptions}` | Rendering, tessellation, display list and terminal encoding |
+| `preview` | `PreviewOptions`, `render_ansi`, `render_svg`, `LiveSvgWatcher`, `LiveFrame`, `live_viewer_html`, `write_live_viewer_html`, `open_in_browser` | Live preview library API (ANSI frames / live SVG viewer page; not a CLI command) |
 | `measurement` | `MeasurementCalculator`, `entity_length`, `entity_area`, `MeasurementUnit` | Measurement |
 | `spatial` | `RTree`, `QuadtreeNode`, `GridIndex`, `BoundingBox2D`, `SpatialIndexFactory` | Spatial indexes |
 | `layout` | `Layout`, `LayoutManager`, `PlotSettings`, `PaperSize`, `Viewport` | Layout and plotting |
@@ -550,6 +551,43 @@ let svg: String = renderer.get_svg_content();
 - `SoftwareRenderer` (CPU framebuffer), `SVGRenderer` (SVG text), plus platform backend skeletons in `render_backend`: `GPURenderer`, `Direct2DRenderer`, `D3D11Renderer`, `MetalRenderer`, `OpenGLRenderer`, `VulkanRenderer`, `WebGLRenderer`.
 - `render::gpu_renderer::WGPURenderer`: `#[cfg(feature = "gpu")]`, based on `wgpu`.
 - `render::SoftwareRenderer` and `render::SVGRenderer` (in `software_renderer`) are distinct same-named types from `render::render_backend::SoftwareRenderer` / `SVGRenderer`; `SVGRendererImpl` is a third type.
+
+#### Live Preview (`preview`) and Display List (`frame`)
+
+Live preview is a public library API only — the CLI exposes no watch/preview command.
+
+```rust
+use cadrs::preview::{open_in_browser, render_ansi, render_svg, LiveSvgWatcher, PreviewOptions};
+use cadrs::render::frame::{build_frame, build_frame_with_bbox, FrameOptions};
+use cadrs::render::terminal::{frame_to_ansi, render_to_ansi, TerminalOptions};
+
+// Display list: screen-space primitives in paint order
+let frame = build_frame(&doc, &FrameOptions::new(800, 600));
+let frame = build_frame_with_bbox(&doc, &fopts, Some((min, max))); // reuse a precomputed document_bbox
+
+// One-shot previews from a DrawingFile
+let opts = PreviewOptions::default();
+let ansi = render_ansi(&file, 100, 30, &opts)?;          // terminal frame (cols × rows cells)
+let svg = render_svg(&file, 1680, 1200, &opts)?;         // crisp vector SVG string
+
+// Live vector SVG page: polls the drawing file and refreshes SVG + HTML on change
+let mut watcher = LiveSvgWatcher::new("plan.cad.json", "plan.live.svg", opts)
+    .with_size(1680, 1200)
+    .with_interval_ms(200);
+if watcher.poll()?.is_some() {
+    let _ = open_in_browser(watcher.html_path());
+}
+watcher.run(
+    |f| println!("#{} {} entities {:.1} ms", f.frame_index, f.entities, f.render_ms),
+    |e| eprintln!("{}", e.message),
+    || true,
+);
+```
+
+- `preview::PreviewOptions { view, background, padding, grid, grid_step, color_by_layer, truecolor, line_width, clear_eol }` (`Default`: white background, padding 12, extents view, layer colours, 24-bit colour, no grid).
+- `preview::render_svg(&DrawingFile, width, height, &opts) -> AppResult<String>`, `live_viewer_html(svg_file_name, title, refresh_ms)`, `write_live_viewer_html(svg_path, title, refresh_ms) -> AppResult<PathBuf>`, `open_in_browser(html_path) -> AppResult<()>` (system default browser).
+- `preview::LiveSvgWatcher::{new, with_size, with_interval_ms, drawing_path, svg_path, html_path, options, interval, poll, run}` — `poll()` is non-blocking and returns `Option<LiveFrame>`; the SVG is written atomically (`.tmp` → rename), the `.html` viewer is written on first success, a failed read/render keeps the previous SVG and is not retried for the same file revision. `LiveFrame { drawing_path, svg_path, html_path, width, height, entities, svg_bytes, render_ms, html_written, frame_index }`. Constants: `DEFAULT_SVG_WIDTH = 1680`, `DEFAULT_SVG_HEIGHT = 1200`, `DEFAULT_REFRESH_MS = 200`, `MIN_REFRESH_MS = 20`, `MIN_HTML_REFRESH_MS = 100`.
+- `render::terminal` is the low-level ANSI encoder behind `preview::render_ansi`: `TerminalOptions { cols, rows, background, truecolor, supersample, line_width, clear_eol }`, `pixel_size()`, `frame_to_ansi(&frame, &opts)`, `render_to_ansi(&doc, &frame_opts, &opts)`, `rgb_to_ansi(pixels, width, height, background, truecolor, clear_eol)`. Each cell is `▀` (foreground = upper pixel, background = lower pixel); `truecolor=false` falls back to 256 colours.
 
 ### measurement
 

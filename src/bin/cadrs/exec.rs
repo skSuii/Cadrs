@@ -1072,8 +1072,8 @@ fn exec_history(h: &HistoryCmd, cached: Option<&mut DrawingFile>, forced_path: O
             Ok(out)
         }
         HistoryCmd::Log { file: farg } => with_doc(farg, is_cached, forced_path, |f, _| {
-            let undo: Vec<&str> = f.cli.undo.iter().map(|s| s.label.as_str()).collect();
-            let redo: Vec<&str> = f.cli.redo.iter().map(|s| s.label.as_str()).collect();
+            let undo: Vec<&str> = f.cli.undo.labels();
+            let redo: Vec<&str> = f.cli.redo.labels();
             Ok(CmdOut {
                 command: "history.log".into(),
                 data: json!({"undo_depth": undo.len(), "redo_depth": redo.len(), "undo": undo, "redo": redo}),
@@ -1215,6 +1215,7 @@ fn cmd_run(a: &RunArgs) -> AppResult<()> {
     let mut file = DrawingFile::open(&a.file)?;
     let script = std::fs::read_to_string(&a.script).map_err(|e| AppError::io(format!("读取脚本 '{}' 失败: {e}", a.script.display())))?;
     let mut steps = 0usize;
+    let mut dirty = false;
     for (idx, raw) in script.lines().enumerate() {
         let line_no = idx + 1;
         let line = raw.trim();
@@ -1235,12 +1236,14 @@ fn cmd_run(a: &RunArgs) -> AppResult<()> {
         }
         match exec_cmd(&cli.cmd, Some(&mut file), Some(&a.file)) {
             Ok(out) => {
-                if out.dirty {
-                    file.save(&a.file)?;
-                }
+                dirty |= out.dirty;
                 steps += 1;
             }
             Err(mut e) => {
+                // 出错时把此前成功的步骤落盘，再报告失败行
+                if dirty {
+                    let _ = file.save(&a.file);
+                }
                 e.message = format!("第 {line_no} 行 (`{line}`): {}", e.message);
                 if e.hint.is_none() {
                     e.hint = Some(format!("脚本 {} 在第 {line_no} 行停止，之前成功的 {steps} 步已保存", a.script.display()));
@@ -1248,6 +1251,10 @@ fn cmd_run(a: &RunArgs) -> AppResult<()> {
                 return Err(e);
             }
         }
+    }
+    // 整段脚本只写一次盘（不再每行都序列化整份图纸）
+    if dirty {
+        file.save(&a.file)?;
     }
     let data = json!({
         "steps": steps,

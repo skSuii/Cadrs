@@ -771,16 +771,15 @@ pub fn exec_op(file: &mut DrawingFile, args: &Value) -> AppResult<Value> {
 /// 在单个事务中执行一条 op：成功则提交撤销记录，失败则完整回滚到执行前状态。
 pub fn exec_single(file: &mut DrawingFile, args: &Value) -> AppResult<Value> {
     let label = args.get("op").and_then(|v| v.as_str()).unwrap_or("op").to_string();
-    let before = file.checkpoint(&label);
+    file.push_checkpoint(&label);
     match exec_op(file, args) {
         Ok(data) => {
-            file.commit_undo(before, &label);
+            file.commit_last_undo(&label);
             Ok(data)
         }
         Err(e) => {
-            // checkpoint 压入的正是修改前状态，回滚并丢弃该条撤销记录
-            file.cli.undo.pop();
-            file.restore(&before);
+            // 回滚并丢弃栈顶（修改前）快照
+            file.rollback_checkpoint();
             Err(e)
         }
     }
@@ -805,10 +804,11 @@ pub fn exec_batch(file: &mut DrawingFile, ops: &[Value]) -> AppResult<Value> {
         return Err(AppError::bad_arg("ops 为空：至少需要一条操作").with_hint("传入 {\"ops\":[...]} 或数组 [...]，例如 [{\"op\":\"query.bbox\"}]"));
     }
     let label = format!("apply {} ops", ops.len());
-    let before = file.checkpoint("apply");
+    file.push_checkpoint("apply");
     let mut applied = 0usize;
     let mut named: Map<String, Value> = Map::new();
-    let mut previous_aliases = file.cli.aliases.clone();
+    // 记录进入本批前的全部别名 + 本批新增别名（只克隆一次，避免每条 op 都整体克隆别名表）
+    let mut known_aliases: std::collections::HashSet<String> = file.cli.aliases.keys().cloned().collect();
     for (i, op) in ops.iter().enumerate() {
         match exec_op(file, op) {
             Ok(data) => {
@@ -818,19 +818,21 @@ pub fn exec_batch(file: &mut DrawingFile, ops: &[Value]) -> AppResult<Value> {
                     if let Some(id) = file.cli.aliases.get(as_name) {
                         named.insert(as_name.to_string(), Value::String(id.clone()));
                     }
+                    known_aliases.insert(as_name.to_string());
                 } else if let Some(alias) = data.get("alias").and_then(|v| v.as_str()) {
                     // 自动别名也报告（仅本批新增的）
-                    if !previous_aliases.contains_key(alias) {
+                    if !known_aliases.contains(alias) {
                         if let Some(id) = file.cli.aliases.get(alias) {
                             named.insert(alias.to_string(), Value::String(id.clone()));
                         }
                     }
                 }
-                previous_aliases = file.cli.aliases.clone();
+                if let Some(alias) = data.get("alias").and_then(|v| v.as_str()) {
+                    known_aliases.insert(alias.to_string());
+                }
             }
             Err(mut e) => {
-                file.cli.undo.pop();
-                file.restore(&before);
+                file.rollback_checkpoint();
                 e.op_index = Some(i);
                 let op_name = op.get("op").and_then(|v| v.as_str()).unwrap_or("?");
                 let rollback = format!("第 {i} 条 op '{op_name}' 失败，整批已回滚（文件未改动）");
@@ -843,7 +845,7 @@ pub fn exec_batch(file: &mut DrawingFile, ops: &[Value]) -> AppResult<Value> {
             }
         }
     }
-    file.commit_undo(before, &label);
+    file.commit_last_undo(&label);
     Ok(json!({
         "applied": applied,
         "aliases": named,
@@ -1918,7 +1920,7 @@ fn push_arrow_stroke(strokes: &mut Vec<(Vec<(f64, f64)>, bool)>, from: (f64, f64
 
 /// 形位公差特征符号 → (规范名, 归一化笔画集合)。
 fn fcf_symbol_strokes(raw: &str) -> AppResult<(&'static str, Vec<(Vec<(f64, f64)>, bool)>)> {
-    let key = raw.trim().to_ascii_lowercase().replace('-', "_").replace(' ', "_");
+    let key = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
     let (name, strokes): (&'static str, Vec<(Vec<(f64, f64)>, bool)>) = match key.as_str() {
         "straightness" | "—" | "–" | "-" => ("straightness", vec![(vec![(-1.0, 0.0), (1.0, 0.0)], false)]),
         "flatness" | "▱" | "⏥" => (
@@ -2448,7 +2450,7 @@ fn op_draw_scale_bar(file: &mut DrawingFile, args: &Value) -> AppResult<Value> {
         }
         Some(Value::String(s)) => {
             // 逗号/分号分隔，保留标签内部的空格（如 "40 m"）
-            labels = s.split(|c: char| c == ',' || c == ';').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+            labels = s.split([',', ';']).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
         }
         Some(_) => return Err(AppError::bad_arg("比例尺 labels 必须是数组或逗号分隔字符串")),
         None => {
@@ -3337,10 +3339,7 @@ fn parse_pcb_thermals(args: &Value) -> AppResult<Vec<PcbThermal>> {
             None => 0.25,
             _ => return Err(AppError::bad_arg("'thermals' 的 width 必须大于 0")),
         };
-        let rot = match m.get("rot").and_then(num_value) {
-            Some(x) => x,
-            None => 0.0,
-        };
+        let rot = m.get("rot").and_then(num_value).unwrap_or(0.0);
         let clearance = match m.get("clearance").and_then(num_value) {
             Some(x) if x >= 0.0 => Some(x),
             None => None,
@@ -3732,7 +3731,7 @@ fn op_draw_pcb_footprint(file: &mut DrawingFile, args: &Value) -> AppResult<Valu
                     for it in items {
                         match it {
                             Value::String(t) => {
-                                let parts: Vec<&str> = t.split(|c: char| c == ',' || c == ':').map(|x| x.trim()).collect();
+                                let parts: Vec<&str> = t.split([',', ':']).map(|x| x.trim()).collect();
                                 if parts.len() == 2 {
                                     if let (Ok(a), Ok(b)) = (parts[0].parse::<usize>(), parts[1].parse::<usize>()) {
                                         if a >= 1 && b >= 1 && a <= rows && b <= cols {
@@ -3765,17 +3764,15 @@ fn op_draw_pcb_footprint(file: &mut DrawingFile, args: &Value) -> AppResult<Valu
                 }
             }
             let mut center_removed: Option<(usize, usize, usize, usize)> = None; // r0,r1,c0,c1
-            if let Some(v) = get(args, "depop_center") {
-                if let Value::Array(a) = v {
-                    if a.len() == 2 {
-                        if let (Some(dr), Some(dc)) = (num_value(&a[0]), num_value(&a[1])) {
-                            let dr = dr as usize;
-                            let dc = dc as usize;
-                            if dr <= rows && dc <= cols {
-                                let r0 = (rows - dr) / 2;
-                                let c0 = (cols - dc) / 2;
-                                center_removed = Some((r0, r0 + dr, c0, c0 + dc));
-                            }
+            if let Some(Value::Array(a)) = get(args, "depop_center") {
+                if a.len() == 2 {
+                    if let (Some(dr), Some(dc)) = (num_value(&a[0]), num_value(&a[1])) {
+                        let dr = dr as usize;
+                        let dc = dc as usize;
+                        if dr <= rows && dc <= cols {
+                            let r0 = (rows - dr) / 2;
+                            let c0 = (cols - dc) / 2;
+                            center_removed = Some((r0, r0 + dr, c0, c0 + dc));
                         }
                     }
                 }
@@ -3819,7 +3816,7 @@ fn op_draw_pcb_footprint(file: &mut DrawingFile, args: &Value) -> AppResult<Valu
                             // 短桩：从球心到过孔中心
                             let quad = quad_poly([x, y], [vx, vy], f.stub * 0.5, dir);
                             stub_polys.push(xf_poly(at, rotation, &quad));
-                            bbox_union(&mut bbox, poly_bbox(&stub_polys.last().unwrap()));
+                            bbox_union(&mut bbox, poly_bbox(stub_polys.last().unwrap()));
                             fanout_vias.push((xf_point(at, rotation, [vx, vy]), f.pad, f.drill));
                             fanout_via_count += 1;
                         }

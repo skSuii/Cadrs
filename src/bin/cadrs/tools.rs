@@ -6,15 +6,13 @@ use cadrs::app::{units_name, AppError, AppResult, DrawingFile, ViewState, FORMAT
 use cadrs::data_structure::{EntityGeometry, LayerVisibility, Units};
 use cadrs::geometry::Point;
 use cadrs::io::raster::{rasterize_frame, RasterFormat, RasterOptions};
-use cadrs::render::frame::{build_frame, FrameOptions, MarkerKind, SnapMarker};
+use cadrs::render::frame::{build_frame_with_bbox, FrameOptions, MarkerKind, SnapMarker};
 use cadrs::render::tessellation::{document_bbox, entity_polylines_in};
 use cadrs::render::viewport::Viewport;
 use serde_json::{json, Map, Value};
 
 use crate::exec::{exec_cmd, CmdOut};
-use crate::{
-    FrameArgs, IoArgs, IoCmd, MeasureCmd, RenderArgs,
-};
+use crate::{FrameArgs, IoArgs, IoCmd, MeasureCmd, RenderArgs};
 
 // ============================================================================
 // 基础辅助
@@ -381,15 +379,20 @@ pub fn doc_stats(f: &DrawingFile) -> Value {
 // render / frame
 // ============================================================================
 
-fn viewport_for(f: &DrawingFile, view: Option<&str>, w: f64, h: f64, pad_px: f64) -> AppResult<Viewport> {
+/// 解析视图规格并返回 `(视口, 文档包围盒)`；包围盒只在 `extents` 时计算一次，
+/// 供 `build_frame_with_bbox` 复用，避免建帧时再遍历细分所有实体。
+fn viewport_for(f: &DrawingFile, view: Option<&str>, w: f64, h: f64, pad_px: f64) -> AppResult<(Viewport, Option<(Point, Point)>)> {
     let spec = view.unwrap_or("extents").trim().to_ascii_lowercase();
     match spec.as_str() {
-        "stored" => Ok(f.stored_viewport(w, h)),
+        "stored" => Ok((f.stored_viewport(w, h), None)),
         "extents" => {
             let pad = (pad_px / w.min(h)).clamp(0.0, 0.45);
             Ok(match document_bbox(&f.doc) {
-                Some((min, max)) => ViewState::fit_bbox(min.x, min.y, max.x, max.y, w, h, pad).viewport(w, h),
-                None => f.stored_viewport(w, h),
+                Some((min, max)) => {
+                    let vp = ViewState::fit_bbox(min.x, min.y, max.x, max.y, w, h, pad).viewport(w, h);
+                    (vp, Some((min, max)))
+                }
+                None => (f.stored_viewport(w, h), None),
             })
         }
         other => {
@@ -405,7 +408,7 @@ fn viewport_for(f: &DrawingFile, view: Option<&str>, w: f64, h: f64, pad_px: f64
                 if nums[2].is_nan() || nums[3].is_nan() || nums[2] <= 0.0 || nums[3] <= 0.0 {
                     return Err(AppError::bad_arg("view 窗口宽高必须大于 0"));
                 }
-                Ok(ViewState::fit_bbox(nums[0], nums[1], nums[0] + nums[2], nums[1] + nums[3], w, h, 0.0).viewport(w, h))
+                Ok((ViewState::fit_bbox(nums[0], nums[1], nums[0] + nums[2], nums[1] + nums[3], w, h, 0.0).viewport(w, h), None))
             } else {
                 Err(AppError::bad_arg(format!("未知视图规格 '{spec}'")).with_hint("可用: extents | stored | window:x,y,w,h"))
             }
@@ -430,7 +433,7 @@ fn render_to_bytes(f: &DrawingFile, output: &Path, width: u32, height: u32, bg: 
     let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let w = width.clamp(1, 10000);
     let h = height.clamp(1, 10000);
-    let vp = viewport_for(f, view, w as f64, h as f64, padding)?;
+    let (vp, bbox) = viewport_for(f, view, w as f64, h as f64, padding)?;
     let mut opts = FrameOptions::new(w, h);
     opts.viewport = vp;
     opts.background = bg.or(Some((255, 255, 255)));
@@ -441,7 +444,7 @@ fn render_to_bytes(f: &DrawingFile, output: &Path, width: u32, height: u32, bg: 
         }
     }
     opts.color_by_layer = color_by_layer;
-    let frame = build_frame(&f.doc, &opts);
+    let frame = build_frame_with_bbox(&f.doc, &opts, bbox);
     let counts = frame.counts();
     let bytes: Vec<u8> = if ext == "svg" {
         frame.to_svg().into_bytes()
@@ -549,7 +552,7 @@ pub fn frame_exec(a: &FrameArgs, cached: Option<&mut DrawingFile>, forced_path: 
     with_ro(&a.file, cached, forced_path, |f, _| {
         let w = a.width.unwrap_or(800).clamp(1, 10000);
         let h = a.height.unwrap_or(600).clamp(1, 10000);
-        let vp = viewport_for(f, a.view.as_deref().or(Some("extents")), w as f64, h as f64, 24.0)?;
+        let (vp, bbox) = viewport_for(f, a.view.as_deref().or(Some("extents")), w as f64, h as f64, 24.0)?;
         let mut opts = FrameOptions::new(w, h);
         opts.viewport = vp;
         if let Some(c) = bg {
@@ -570,12 +573,13 @@ pub fn frame_exec(a: &FrameArgs, cached: Option<&mut DrawingFile>, forced_path: 
         if let Some(spec) = &a.snap_marker {
             opts.snap_marker = Some(parse_snap_marker(spec)?);
         }
-        let frame = build_frame(&f.doc, &opts);
-        let value = serde_json::to_value(&frame).map_err(|e| AppError::render(format!("Frame 序列化失败: {e}")))?;
+        let frame = build_frame_with_bbox(&f.doc, &opts, bbox);
         if let Some(out) = &a.output {
-            let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string());
+            // 直接对 Frame 做 pretty 序列化，省去先转 Value 再转字符串的二次开销
+            let text = serde_json::to_string_pretty(&frame).unwrap_or_else(|_| "{}".to_string());
             write_bytes(out, text.as_bytes())?;
         }
+        let value = serde_json::to_value(&frame).map_err(|e| AppError::render(format!("Frame 序列化失败: {e}")))?;
         Ok(CmdOut { command: "frame".into(), data: value, dirty: false })
     })
 }

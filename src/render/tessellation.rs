@@ -385,10 +385,8 @@ pub fn geometry_hatch_patterns(geometry: &EntityGeometry) -> Vec<(Vec<Point>, bo
 
 // ---------------- 包围盒 ----------------
 
-/// 全文档包围盒（支持所有可细分实体）
-/// 遍历文档全部实体的折线点与填充多边形顶点，逐点累积最小/最大值。
-/// 返回 `(最小角点, 最大角点)`，均为世界坐标；文档为空或所有实体都不可细分时返回 `None`。
-pub fn document_bbox(doc: &Document) -> Option<(Point, Point)> {
+/// 单个实体的世界坐标包围盒：遍历它的折线点与填充多边形顶点，逐点累积最小/最大值。
+fn entity_bbox_in(doc: &Document, entity: &Entity) -> Option<(Point, Point)> {
     let mut result: Option<(Point, Point)> = None;
     let mut acc = |pts: Vec<Point>| {
         for p in pts {
@@ -401,15 +399,50 @@ pub fn document_bbox(doc: &Document) -> Option<(Point, Point)> {
             });
         }
     };
-    for entity in doc.entities().values() {
-        for (pts, _) in entity_polylines_in(doc, entity) {
-            acc(pts);
-        }
-        for (pts, _) in entity_fills_in(doc, entity) {
-            acc(pts);
-        }
+    for (pts, _) in entity_polylines_in(doc, entity) {
+        acc(pts);
+    }
+    for (pts, _) in entity_fills_in(doc, entity) {
+        acc(pts);
     }
     result
+}
+
+/// 合并两个包围盒（最小/最大语义与逐点累积一致）。
+fn merge_bbox(a: Option<(Point, Point)>, b: Option<(Point, Point)>) -> Option<(Point, Point)> {
+    match (a, b) {
+        (None, x) | (x, None) => x,
+        (Some((a0, a1)), Some((b0, b1))) => Some((
+            Point::new2d(a0.x.min(b0.x), a0.y.min(b0.y)),
+            Point::new2d(a1.x.max(b1.x), a1.y.max(b1.y)),
+        )),
+    }
+}
+
+/// 全文档包围盒（支持所有可细分实体）
+/// 遍历文档全部实体的折线点与填充多边形顶点，逐点累积最小/最大值。
+/// 实体较多时按连续分块并行计算各块包围盒再合并（结果与单线程完全一致）。
+/// 返回 `(最小角点, 最大角点)`，均为世界坐标；文档为空或所有实体都不可细分时返回 `None`。
+pub fn document_bbox(doc: &Document) -> Option<(Point, Point)> {
+    let entities: Vec<&Entity> = doc.entities().values().collect();
+    let threads = crate::performance::parallel::num_threads();
+    if entities.len() < 64 || threads <= 1 {
+        let mut result = None;
+        for e in entities {
+            result = merge_bbox(result, entity_bbox_in(doc, e));
+        }
+        return result;
+    }
+    let chunk = entities.len().div_ceil(threads * 4).max(8);
+    let batcher = crate::performance::parallel::ParallelBatcher::new(chunk).with_threads(threads);
+    let parts = batcher.process_batches(&entities, |chunk| {
+        let mut result = None;
+        for e in chunk {
+            result = merge_bbox(result, entity_bbox_in(doc, e));
+        }
+        result
+    });
+    parts.into_iter().fold(None, merge_bbox)
 }
 
 // ---------------- 块参照展开 ----------------

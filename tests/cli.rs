@@ -143,7 +143,7 @@ fn version_matches_crate() {
     let d = sb.run(&["version"]).data();
     assert_eq!(d["name"], "cadrs");
     assert_eq!(d["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(d["version"], "2026.0.1226");
+    assert_eq!(d["version"], "2026.0.1227");
 }
 
 #[test]

@@ -471,6 +471,15 @@ flowchart TB
 
 > Note: `render::SoftwareRenderer` vs `render::render_backend::SoftwareRenderer`, and `render::SVGRenderer` (present separately in `software_renderer` and `render_backend`), are distinct same-named types; `render::SVGRenderer` is also not the same type as `render::svg_renderer::SVGRendererImpl`. Verify `use` paths before use.
 
+### Display list, live preview and parallelism
+
+- **Frame pipeline (`render::frame`)**: `build_frame(&doc, &FrameOptions)` produces a retained `Frame` (screen-space `Stroke` / `Fill` / `Marker` primitives in paint order). `build_frame_with_bbox(&doc, &opts, Some((min, max)))` reuses a precomputed `document_bbox` (the CLI `render` / `frame` paths, `cadrs::preview` and `io::raster::export_with` do this to skip a second traversal).
+- **Rasterizer (`io::raster`)**: `rasterize_frame_rgb(&frame, &RasterOptions)` returns raw RGB pixels `(Vec<u8>, w, h)`; `rasterize_frame` encodes them to PNG / JPEG / WebP / BMP. Strokes are rasterized as per-segment capsule bands (row- or column-wise span intervals, O(length × width) instead of O(bbox area)), fills use even-odd scan conversion including holes.
+- **Live preview API (`cadrs::preview`, library only)**: there is no CLI command for live preview. `render_ansi(&file, cols, rows, &PreviewOptions)` returns one ANSI frame, `render_svg(&file, width, height, &PreviewOptions)` returns a vector SVG string, `live_viewer_html` / `write_live_viewer_html` build the auto-refreshing `.html` viewer page and `open_in_browser` launches the system default browser. `LiveSvgWatcher::poll` checks the drawing file fingerprint (mtime + length), re-opens and re-renders on change, atomically writes the SVG (`.tmp` → rename) and generates the same-named `.html` viewer on first success (timer refresh of the SVG; zoom / pan / reset); `LiveSvgWatcher::run` is the blocking loop with deduplicated errors. `LiveFrame` reports `drawing_path`, `svg_path`, `html_path`, `width`, `height`, `entities`, `svg_bytes`, `render_ms`, `html_written`, `frame_index`.
+- **Terminal encoding (`render::terminal`)**: the low-level encoder behind `cadrs::preview::render_ansi`. `frame_to_ansi(&frame, &TerminalOptions)` rasterizes to `cols × (rows × 2)` pixels and encodes each character cell as `▀` (foreground = upper pixel, background = lower pixel) with 24-bit SGR colors, or 256-color SGR when `truecolor = false`; `render_to_ansi(&doc, &FrameOptions, &TerminalOptions)` wraps `build_frame`; `rgb_to_ansi` encodes an existing RGB buffer.
+- **Parallel execution (`performance::parallel`)**: `ParallelBatcher` runs ordered chunks on `std::thread::scope` workers (dynamic work-stealing via an `AtomicUsize` cursor); `num_threads()` honours `CADRS_THREADS` (`1` = sequential). Parallel call sites: `build_frame` per-entity primitive extraction (≥ 48 entities), `document_bbox` chunk merge (≥ 64 entities), `rasterize_frame_rgb` horizontal strips (≥ 120 000 supersampled pixels and ≥ 8 primitives) plus per-output-row downsampling (≥ 100 000 output pixels). Every parallel path writes disjoint rows/slots and merges in input order, so results are bit-identical to single-threaded runs (unit-tested on raster buffers and PNGs).
+- **Lazy history persistence (`app::state::SnapshotStack`)**: `cli.undo` / `cli.redo` entries loaded from disk are kept as raw JSON (`RawValue`) with only the `label` extracted, and are hydrated when undo/redo actually needs them; `DrawingFile::save` freezes in-memory snapshots to compact raw JSON and streams the file through a `BufWriter` + temp-file rename.
+
 ## 7. Data Exchange (I/O) Topology
 
 The `io` module has three layers: **direct format functions** (fastest; return `Result<_, String>` or `String`), **format-specific types** (implementing `Importer` / `Exporter`), and **registry dispatch**.
@@ -656,7 +665,7 @@ Not every `.rs` file under `src/` is compiled: only files declared with `mod xxx
 | `io` | `io/mod.rs`, `io.rs`, `dxf.rs`, `svg.rs`, `eps.rs`, `pdf.rs`, `wmf.rs`, `raster.rs`, `dwg.rs`, `iges.rs`, `step.rs`, `iges_exporter.rs`, `step_exporter.rs`, `importer.rs`, `importer_impl.rs`, `exporter.rs`, `exporter_impl.rs` |
 | `math` | `math/mod.rs`, `vector.rs`, `matrix.rs`, `matrix4.rs`, `transformation.rs` |
 | `performance` | `performance/mod.rs`, `memory.rs`, `parallel.rs` |
-| `render` | `render/mod.rs`, `viewport.rs`, `renderer.rs`, `software_renderer.rs`, `svg_renderer.rs`, `render_backend.rs`, `tessellation.rs`, `gpu_renderer.rs` (`gpu` feature) |
+| `render` | `render/mod.rs`, `viewport.rs`, `renderer.rs`, `software_renderer.rs`, `svg_renderer.rs`, `render_backend.rs`, `tessellation.rs`, `frame.rs`, `terminal.rs`, `gpu_renderer.rs` (`gpu` feature) |
 | `selection` / `snap` / `spatial` / `text` | Each directory's `mod.rs` and implementation files |
 
 ## 12. Extension Guide

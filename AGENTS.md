@@ -40,7 +40,7 @@ structured JSON.
 ## 2. Capability discovery
 
 ```powershell
-cadrs version          # cadrs 2026.0.1226
+cadrs version          # cadrs 2026.0.1227
 cadrs doctor           # features + formats supported by this build
 cadrs --help           # groups: doc layer draw edit block constraint query view render frame io history apply run shell ops
 cadrs ops              # JSON array: every op with params[{name,type,required,default,unit,example,description}], returns
@@ -79,6 +79,18 @@ Capabilities that matter for complex sheets (all exposed both as CLI flags and J
   solid fill layer with its outline layer per part, so parts occlude each other purely by paint
   order (see §4.8 and the gallery generators `reducer_assembly.py`, `terminal_design.py`,
   `engine_design.py`, `pcb_hdi.py`).
+- **Live preview is a library API, not a CLI command** — the CLI has no `watch`/`preview`
+  subcommand and `cadrs shell` has no preview toggle. Host programs (and agents with shell access)
+  can get a static check from `cadrs render … -o out.svg` / `-o out.png`; for live preview call
+  `cadrs::preview` from Rust: `render_ansi(&file, cols, rows, &opts)` returns one ANSI frame,
+  `render_svg(&file, w, h, &opts)` returns a vector SVG string, and
+  `LiveSvgWatcher::new(&drawing, &svg).with_size(1680, 1200).poll()` / `.run(...)` rewrites a
+  vector SVG (atomic `.tmp` → rename), generates an auto-refreshing `.html` viewer page (wheel
+  zoom, drag pan, double-click reset) and optionally opens it with `open_in_browser`. The lower
+  level `render::terminal::{frame_to_ansi, render_to_ansi}` and `Frame::to_svg` remain available.
+- **Multi-threaded rendering** — frame building, document bbox, rasterization and downsampling
+  automatically run across all cores (`CADRS_THREADS=N` overrides; `1` = single-threaded).
+  Output is byte-for-byte identical to single-threaded runs, so no flags are needed.
 
 ---
 
@@ -93,7 +105,7 @@ Capabilities that matter for complex sheets (all exposed both as CLI flags and J
            cadrs query list plan.cad.json
            cadrs query bbox plan.cad.json
            cadrs render plan.cad.json -o preview.png --width 1400 --height 1000 --view extents
-           (multimodal: view preview.png; inspect and fix)
+           (multimodal: view preview.png; inspect and fix; SVG: -o preview.svg)
 5. on failure: read error.code / error.op_index / error.hint → correct ops.json → repeat from 3
 6. deliver: plan.cad.json, preview.png, and/or plan.dxf (cadrs io export plan.cad.json -o plan.dxf)
 ```
@@ -452,8 +464,14 @@ cadrs io export bracket.cad.json -o bracket.dxf
 
 ## 8. Known limits
 
-- **Library + CLI**: Cadrs is a 2D CAD library written in Rust with a CLI. Visual previews come from
-  `render` (PNG/JPEG/WebP/BMP/SVG) or from an application consuming `frame` output.
+- **Library + CLI**: Cadrs is a 2D CAD library written in Rust with a CLI. Static previews come from
+  `render` (PNG/JPEG/WebP/BMP/SVG) or `frame` (JSON display list). Live preview is exposed only as
+  the library API `cadrs::preview` (`render_ansi` terminal frame text at `width × (height·2)` pixels
+  via `▀`; `render_svg`; `LiveSvgWatcher` polling loop writing a vector SVG plus auto-refreshing
+  `.html` viewer; `open_in_browser` launches the default browser and needs a desktop session).
+  There is no CLI command for live preview.
+- **Threads**: parallel paths only engage above their size thresholds (see `docs/USAGE.md`);
+  `CADRS_THREADS=1` disables them. Results are deterministic and identical across thread counts.
 - **Text font**: Latin letters (A–Z and lowercase a–z), digits, punctuation and engineering symbols
   (`± × ≤ ≥ [ ]`) use a built-in single-stroke vector font.
   Non-Latin scripts (e.g. CJK) rely on a system TrueType outline font found at runtime
@@ -473,4 +491,4 @@ cadrs io export bracket.cad.json -o bracket.dxf
 - **Constraint solver**: damped Gauss-Newton numerical solver for point/line/circle/arc; it moves
   endpoints/centers rather than rotating rigid bodies; degenerate or conflicting systems return
   `E_BAD_ARG` with residual information and leave the file unchanged.
-- **Version**: `2026.0.1226`, license MIT, repository <https://github.com/sksuii/cadrs>.
+- **Version**: `2026.0.1227`, license MIT, repository <https://github.com/sksuii/cadrs>.

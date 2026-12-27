@@ -4,7 +4,7 @@
 `.cad.json` drawing file and prints **one JSON envelope to stdout**, which makes it usable both by
 humans in a terminal and by AI agents / scripts that need stable, parseable results.
 
-- Version: `2026.0.1226` (`cadrs version`, `cadrs --version`)
+- Version: `2026.0.1227` (`cadrs version`, `cadrs --version`)
 - Install from source: `cargo install --path . --bin cadrs`
 - Machine-readable op catalog: `cadrs ops` (JSON array of 72 ops with parameter schemas)
 - Health check: `cadrs doctor`
@@ -31,7 +31,7 @@ Behavior guarantees:
 - **Transactions** — mutating commands and `apply` run as one transaction. On failure the in-memory state and the file are rolled back byte-for-byte.
 - **Aliases** — `--as NAME` (or `"as": "NAME"` in ops) assigns a readable alias; otherwise `eN` is allocated. `edit erase` also removes aliases and any constraints referencing removed entities.
 - **Undo** — mutating commands push a snapshot (up to 20 levels) to the undo stack. Read-only commands (`query.*`, `layer list`, `block list`, `constraint list`, `view show`, `doc info/audit/stats`, `history log`) never touch the stack.
-- **Library + CLI** — Cadrs is a 2D CAD library written in Rust with a command-line front end; `render` and `frame` are the presentation endpoints, and the Rust crate or the C ABI can be used directly from your application (see [USAGE.md](USAGE.md)).
+- **Library + CLI** — Cadrs is a 2D CAD library written in Rust with a command-line front end; `render` and `frame` are the CLI presentation endpoints, and the Rust crate or the C ABI can be used directly from your application (see [USAGE.md](USAGE.md)). Live preview (ANSI frames or a live vector SVG page) is a library API (`cadrs::preview`), not a CLI command. Rendering is multithreaded by default (`CADRS_THREADS=N` overrides the worker count; `CADRS_THREADS=1` forces single-threaded rendering, which is pixel-identical to the parallel path).
 
 ---
 
@@ -347,7 +347,9 @@ Optional fields are omitted when unused: `dash` (screen-pixel on/off lengths for
 `--selection` highlights entities (in `SELECTION_COLOR`), `--grips` adds grip markers on selected
 entities, `--snap-marker` places a snap glyph (default kind `snapEndpoint`), `--grid` adds grid/axis
 strokes, and `--output` also writes the JSON to a file. See [USAGE.md](USAGE.md) for the
-full `FrameOptions` / `Frame` schema and how an application consumes it.
+full `FrameOptions` / `Frame` schema and how an application consumes it. For interactive live
+preview (ANSI frame strings or a live vector SVG page) call the library API `cadrs::preview`
+(see [USAGE.md](USAGE.md)); the CLI itself provides static `render` / `frame` output only.
 
 ### 4.11 `io` — import / export
 
@@ -428,19 +430,19 @@ cadrs run room.cad.json walls.scr
 cadrs shell <FILE>
 ```
 
-- Prints a banner to stderr (`cadrs shell <file> — 版本 2026.0.1226`) and prompts with `cadrs> `.
+- Prints a banner to stderr (`cadrs shell <file> — 版本 2026.0.1227`) and prompts with `cadrs> `.
 - Every line is a CLI subcommand without `<FILE>` (same syntax as `run`).
 - `help` / `?` / `.help` print command help to stderr; `quit` / `exit` / `.quit` / `.exit` leave.
 - `!<json>` executes a single op object or `{"ops":[…]}` directly in the drawing, e.g.
   `!{"op":"draw.circle","center":[50,50],"radius":10,"as":"c1"}`.
-- `echo <text>` prints text back; nested `shell`/`run`/`apply` are rejected with `E_USAGE`.
+- `echo <text>` prints text back; nested `shell`/`run` are rejected with `E_USAGE`.
 
 ### 4.16 `ops`, `version`, `doctor`
 
 | Command | Description |
 | --- | --- |
 | `cadrs ops [--json] [--pretty]` | Print the machine-readable catalog of all 72 ops: `name`, `summary`, `params[{name,type,required,default,unit,example,description}]`, `returns`. Always JSON; `--pretty` indents. |
-| `cadrs version` (or `--version`) | Print version (`cadrs 2026.0.1226`). |
+| `cadrs version` (or `--version`) | Print version (`cadrs 2026.0.1227`). |
 | `cadrs doctor` | Self-check: version, enabled features, supported import/export formats, render formats, optional checks. |
 
 ---

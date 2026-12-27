@@ -19,7 +19,8 @@
 //! - CAD objects: [`dimension`], [`hatch`], [`text`], [`multileader`], [`layer`], [`line_type`],
 //!   [`block_attribute`], [`dynamic_block`], [`group`], [`geometric_tolerance`], [`welding_symbol`]
 //! - Presentation: [`render`] (tessellation + viewport + frame display list + pluggable
-//!   [`render::renderer::Renderer`]), [`interaction`], [`snap`], [`grid`], [`selection`],
+//!   [`render::renderer::Renderer`]), [`preview`] (open API for ANSI / SVG frames and the
+//!   live SVG file watcher), [`interaction`], [`snap`], [`grid`], [`selection`],
 //!   [`grip_editor`]
 //! - Data exchange: [`io`] (DXF / SVG / raster PNG·JPEG·WebP·BMP / native JSON), [`xref`],
 //!   [`xdata`], [`layout`], [`sheet_set`], [`measurement`], [`spatial`], [`performance`]
@@ -132,6 +133,8 @@ pub mod render;
 pub mod interaction;
 /// 应用层：DrawingFile 会话、JSON op 引擎与能力目录（CLI / C ABI / 应用共用）。
 pub mod app;
+/// 实时预览开放 API：终端 ANSI 帧、矢量 SVG 帧与轮询文件的实时 SVG 查看器（供宿主程序调用）。
+pub mod preview;
 /// C ABI（`cadrs_*` 导出符号），供 C/C++/C#/Python/Node 等非 Rust 语言调用。
 #[cfg(feature = "ffi")]
 pub mod ffi;

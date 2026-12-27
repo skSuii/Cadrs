@@ -94,7 +94,8 @@
 | `dynamic_block` | `DynamicBlock`, `BlockParameter`, `BlockAction`, `DynamicBlockManager` | 动态块 |
 | `parameter` | `Parameter`, `ParameterManager`, `ParameterExpression` | 参数与表达式 |
 | `io` | `dxf`, `svg`, `eps`, `pdf`, `wmf`, `raster`, `step`, `iges`, `dwg`, `ImporterRegistry`, `ExporterRegistry` | 导入导出 |
-| `render` | `Viewport`, `tessellation`, `Renderer`, `RenderStyle`, `RenderQueue`, `RenderBackend`, `SVGRendererImpl` | 渲染与细分 |
+| `render` | `Viewport`, `tessellation`, `Renderer`, `RenderStyle`, `RenderQueue`, `RenderBackend`, `SVGRendererImpl`, `frame::{build_frame, Frame, FrameOptions}`, `terminal::{frame_to_ansi, render_to_ansi, rgb_to_ansi, TerminalOptions}` | 渲染、细分、显示列表与终端编码 |
+| `preview` | `PreviewOptions`, `render_ansi`, `render_svg`, `LiveSvgWatcher`, `LiveFrame`, `live_viewer_html`, `write_live_viewer_html`, `open_in_browser` | 实时预览库 API（ANSI 帧 / 实时 SVG 查看页；CLI 不暴露） |
 | `measurement` | `MeasurementCalculator`, `entity_length`, `entity_area`, `MeasurementUnit` | 测量 |
 | `spatial` | `RTree`, `QuadtreeNode`, `GridIndex`, `BoundingBox2D`, `SpatialIndexFactory` | 空间索引 |
 | `layout` | `Layout`, `LayoutManager`, `PlotSettings`, `PaperSize`, `Viewport` | 布局与打印 |
@@ -102,7 +103,7 @@
 | `xref` | `XrefManager`, `XrefDefinition`, `XrefInstance`, `XrefType` | 外部参照 |
 | `xdata` | `XData`, `XDataSet`, `ExtendedDataRegistry` | 扩展数据 |
 | `ole` | `OleObject`, `OleManager` | OLE 对象 |
-| `performance` | `SimpleArena`, `ObjectPool<T>`, `ParallelBatcher<T>` | 性能工具 |
+| `performance` | `SimpleArena`, `ObjectPool<T>`, `ParallelBatcher<T>`, `parallel::num_threads` | 性能工具与并行执行 |
 
 ---
 
@@ -552,6 +553,52 @@ let svg: String = renderer.get_svg_content();
 - `render::gpu_renderer::WGPURenderer`：`#[cfg(feature = "gpu")]`，基于 `wgpu`。
 - `render::SoftwareRenderer`、`render::SVGRenderer`（`software_renderer` 中）与 `render::render_backend::SoftwareRenderer` / `SVGRenderer` 是彼此独立的同名类型；`SVGRendererImpl` 是第三个类型。
 
+#### 实时预览、显示列表与多线程（`preview` / `frame` / `terminal` / `io::raster`）
+
+```rust
+use cadrs::preview::{open_in_browser, render_ansi, render_svg, LiveSvgWatcher, PreviewOptions};
+use cadrs::render::frame::{build_frame, build_frame_with_bbox, FrameOptions};
+use cadrs::render::terminal::{frame_to_ansi, render_to_ansi, rgb_to_ansi, TerminalOptions};
+
+// 1) 显示列表：build_frame 返回 Frame（屏幕空间图元，按绘制顺序）
+let frame = build_frame(&doc, &FrameOptions::new(800, 600));
+// 已有 document_bbox 时可复用，省一次全量遍历
+let frame = build_frame_with_bbox(&doc, &fopts, Some((min, max)));
+
+// 2) 实时预览（仅库 API，CLI 无对应命令）：按需渲染
+let ansi = render_ansi(&file, 100, 30, &PreviewOptions::default())?;
+let svg = render_svg(&file, 1680, 1200, &PreviewOptions::default())?;
+
+// 3) 实时 SVG 查看页：轮询图纸文件，变化即原子重写 SVG 并生成自动刷新的 .html
+let mut watcher = LiveSvgWatcher::new("plan.cad.json", "plan.live.svg", PreviewOptions::default())
+    .with_size(1680, 1200)
+    .with_interval_ms(200);
+if watcher.poll()?.is_some() {
+    let _ = open_in_browser(watcher.html_path());
+}
+watcher.run(
+    |f| println!("#{} {} 实体 {:.1} ms", f.frame_index, f.entities, f.render_ms),
+    |e| eprintln!("{}", e.message),
+    || true,
+);
+
+// 4) 底层 ANSI 编码：cols 列 × rows 行字符 = cols × (rows×2) 像素
+let topts = TerminalOptions { cols: 100, rows: 30, ..Default::default() };
+let (pw, ph) = topts.pixel_size();
+let ansi = render_to_ansi(&doc, &FrameOptions::new(pw, ph), &topts)?; // 或 frame_to_ansi(&frame, &topts)?
+
+// 5) 原始像素 → ANSI（不经 Frame）
+let (rgb, w, h) = cadrs::io::raster::rasterize_frame_rgb(&frame, &RasterOptions::default())?;
+let text = rgb_to_ansi(&rgb, w as usize, h as usize, (255, 255, 255), true, false);
+```
+
+- `preview`（实时预览仅通过该模块提供给宿主程序，CLI 只保留静态 `render` / `frame`）：`PreviewOptions { view, background, padding, grid, grid_step, color_by_layer, truecolor, line_width, clear_eol }`（`Default`：白底、padding 12、extents 视图、按图层着色、24 位真彩、无网格）；`render_ansi(&DrawingFile, cols, rows, &opts) -> AppResult<String>`；`render_svg(&DrawingFile, width, height, &opts) -> AppResult<String>`；`live_viewer_html(svg_file_name, title, refresh_ms)` / `write_live_viewer_html(svg_path, title, refresh_ms)` 生成自动刷新的查看页；`open_in_browser(html_path)` 用系统默认浏览器打开；`LiveSvgWatcher::{new, with_size, with_interval_ms, drawing_path, svg_path, html_path, options, interval, poll, run}`，`poll()` 非阻塞返回 `Option<LiveFrame>`（首次成功同时写 HTML；同一文件指纹不重复报错；失败保留上一份 SVG），`run(on_frame, on_error, keep_running)` 为阻塞循环（错误去重）。`LiveFrame { drawing_path, svg_path, html_path, width, height, entities, svg_bytes, render_ms, html_written, frame_index }`；常量 `DEFAULT_SVG_WIDTH = 1680`、`DEFAULT_SVG_HEIGHT = 1200`、`DEFAULT_REFRESH_MS = 200`、`MIN_REFRESH_MS = 20`、`MIN_HTML_REFRESH_MS = 100`。
+- `render::frame`：`build_frame`、`build_frame_with_bbox`、`Frame { width, height, viewport, bbox_world, background, primitives }`、`FrameOptions`、`Primitive::{Stroke, Fill, Marker}`、`PrimitiveRole`、`MarkerKind`、`marker_shapes`（`render` 根同时再导出 `Frame` / `FrameOptions` / `build_frame` 等）。
+- `render::terminal`（`preview::render_ansi` 底层编码器）：`TerminalOptions { cols, rows, background, truecolor, supersample, line_width, clear_eol }`（`pixel_size()` 给出像素宽高）；`frame_to_ansi(&frame, &opts) -> Result<String, String>`；`render_to_ansi(&doc, &frame_opts, &opts)`；`rgb_to_ansi(pixels, width, height, background, truecolor, clear_eol)`。每格 `▀`：前景 = 上方像素、背景 = 下方像素；`truecolor=false` 时退化为 256 色；连续相同颜色只发一次 SGR，行末 `\x1b[0m`（`clear_eol` 时追加 `\x1b[K`）。
+- `io::raster`：`rasterize_frame_rgb(&frame, &RasterOptions) -> Result<(Vec<u8>, u32, u32), String>`（原始 RGB，光栅化本身多线程）；`rasterize_frame`（编码 PNG/JPEG/WebP/BMP）；`export_with(&doc, RasterFormat::Png, &opts)`。
+- 并行：`cadrs::performance::parallel::num_threads()` 读取 `CADRS_THREADS`（`1` 为单线程），否则取 `available_parallelism()`；`build_frame`（实体 ≥ 48）、`document_bbox`（≥ 64 实体）、光栅化（超采样像素 ≥ 120 000 且图元 ≥ 8）与下采样（输出像素 ≥ 100 000）自动并行，结果与单线程逐字节一致。
+- 持久化：`app::state::SnapshotStack` 惰性保存撤销/重做快照（磁盘 slot 只解析 `label`，不反序列化历史文档），`DrawingFile::save` 流式写出当前文档 + 原样写回未修改的历史快照。
+
 ### measurement：测量
 
 - `MeasurementCalculator`；`DistanceMeasurement`、`AngleMeasurement`、`AreaMeasurement`、`RadiusMeasurement`、`ArcLengthMeasurement`；自由函数 `entity_length`、`entity_area`；`MeasurementResult { value, unit, display }`、`MeasurementUnit::{Millimeters, Centimeters, Meters, Inches, Feet, Degrees, ...}`。
@@ -582,7 +629,8 @@ let svg: String = renderer.get_svg_content();
 
 - `SimpleArena`（`new(capacity)`、`reset`、`capacity`、`used`、`allocate(size) -> Option<&mut [u8]>`）。
 - `ObjectPool<T>`（`new(max_size)`、`get() -> T`、`release(obj)`、`size()`）。
-- `ParallelBatcher<T>`（`new(batch_size)`、`process_batches(items, f) -> Vec<R>`）。
+- `ParallelBatcher<T>`（`new(batch_size)`、`batch_size()`、`threads()`、`with_threads(threads)`、`process_batches(items, f) -> Vec<R>`）：基于 `std::thread::scope` 的真并行批处理，动态领取分块、按输入顺序返回结果。
+- `parallel::num_threads()`：工作线程数（`CADRS_THREADS=N` 可覆盖，`1` = 单线程；默认 `available_parallelism()`）。
 
 ---
 

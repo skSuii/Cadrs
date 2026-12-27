@@ -2,13 +2,90 @@
 
 All notable changes to **Cadrs** are documented here.
 
-Cadrs uses a date-based version (`YYYY.M.DD`): `2026.0.1226` is the 2026-12-26 release.
+Cadrs uses a date-based version (`YYYY.M.DD`): `2026.0.1227` is the 2026-12-27 release.
 
 ---
 
-## [Unreleased] — Documentation positioning update
+## [2026.0.1227] — 2026-12-27
 
-### Changed
+Live preview as a library API, multi-threaded rendering, faster CLI persistence and deeper
+mechanical / architectural / PCB drafting support.
+
+#### Added
+
+- **Terminal preview library API (`cadrs::render::terminal`, `src/render/terminal.rs`)**:
+  - `TerminalOptions { cols, rows, background, truecolor, supersample, line_width, clear_eol }`
+    (`TerminalOptions::new(cols, rows)`, `pixel_size() -> (cols, rows·2)`; defaults 80×24,
+    truecolor, supersample 2).
+  - `frame_to_ansi(&Frame, &TerminalOptions) -> Result<String, String>` — rasterizes the frame to
+    `cols × (rows·2)` pixels and encodes each character cell as `▀` (upper pixel = foreground,
+    lower pixel = background) with 24-bit SGR `38;2;r;g;b` / `48;2;r;g;b`; consecutive equal
+    colors emit one SGR, every line ends with `\x1b[0m` (plus `\x1b[K` when `clear_eol`).
+    `truecolor = false` falls back to 256-color SGR (`38;5;n` / `48;5;n`: grayscale ramp 232–255,
+    6×6×6 color cube 16–231).
+  - `render_to_ansi(&Document, &FrameOptions, &TerminalOptions)` — builds the frame and encodes it
+    in one call; `rgb_to_ansi(pixels, width, height, background, truecolor, clear_eol)` encodes an
+    existing RGB buffer. Re-exported from `render` root along with `TerminalOptions`.
+- **Live preview library API (`cadrs::preview`, `src/preview.rs`)** — real-time preview is
+  exposed to host programs as a public library API only; the CLI has no live preview command:
+  - `PreviewOptions { view, background, padding, grid, grid_step, color_by_layer, truecolor, line_width, clear_eol }`
+    (`Default`: white background, padding 12, extents view, layer colours, 24-bit colour, no grid).
+  - `render_ansi(&DrawingFile, cols, rows, &PreviewOptions) -> AppResult<String>` — one ANSI frame:
+    `cols × rows` character cells = `cols × (rows·2)` pixels via `▀` (upper pixel = foreground,
+    lower pixel = background), 24-bit SGR `38;2;r;g;b` / `48;2;r;g;b`, 256-colour fallback when
+    `truecolor = false`; `clear_eol` appends `\x1b[K` to every row for in-place refreshes.
+  - `render_svg(&DrawingFile, width, height, &PreviewOptions) -> AppResult<String>` — crisp vector
+    SVG frame; `live_viewer_html` / `write_live_viewer_html` generate the auto-refreshing `.html`
+    viewer page (dark status bar, the SVG in an `<img>` re-fetched on a timer with a cache-busting
+    `?t=` query, mouse-wheel zoom, drag pan, double-click reset), and `open_in_browser(html_path)`
+    launches it in the system default browser (Windows `cmd /C start`, macOS `open`, Linux `xdg-open`).
+  - `LiveSvgWatcher::new(drawing, svg, PreviewOptions)` with `.with_size(w, h)` (default 1680×1200)
+    and `.with_interval_ms(ms)` (default 200, min 20) — `poll()` checks the drawing fingerprint
+    (mtime + length), re-renders on change, writes the SVG atomically (`.tmp` → rename) and writes
+    the `.html` viewer on first success (refresh ≥ 100 ms; `html_written` flags it). A temporarily
+    unreadable drawing keeps the previous SVG, returns the error once and is not retried until the
+    file changes again. Each refreshed frame is a `LiveFrame { drawing_path, svg_path, html_path,
+    width, height, entities, svg_bytes, render_ms, html_written, frame_index }`.
+    `run(on_frame, on_error, keep_running)` is the blocking poll loop (errors deduplicated until the
+    next successful frame).
+- **True parallel `ParallelBatcher` (`performance::parallel`)** — rewritten on `std::thread::scope`
+  with dynamic chunk claiming (`AtomicUsize` cursor) and in-order result slots; new
+  `num_threads()` (reads `CADRS_THREADS`, `1` = sequential, default `available_parallelism()`),
+  `with_threads(n)`, `batch_size()`, `threads()`.
+
+#### Changed
+
+- **Multi-threaded rendering pipeline** — `build_frame` extracts per-entity primitives in parallel
+  (≥ 48 entities) and assembles by `z`; `tessellation::document_bbox` merges chunks in parallel
+  (≥ 64 entities); the new `build_frame_with_bbox` reuses a precomputed bbox (CLI `render` /
+  `frame`, `cadrs::preview` and `io::raster::export_with` use it); `io::raster::rasterize_frame_rgb`
+  rasterizes horizontal strips in parallel (≥ 120 000 supersampled pixels and ≥ 8 primitives) and
+  downsamples output rows in parallel (≥ 100 000 output pixels). Every parallel path writes
+  disjoint rows/slots and merges in input order, so results are bit-identical to single-threaded
+  runs (`CADRS_THREADS=1`); unit tests assert pixel-exact equality between 1 and 16 threads and
+  between strip-split and full-image renders. Stroke rasterization now uses capsule bands; a
+  fill pre-culling bug affecting fills with holes was fixed (was non-deterministic across strips).
+- **Faster CLI persistence (`app::state::SnapshotStack`, `serde_json` `raw_value`)** — undo/redo
+  snapshots loaded from disk stay as raw JSON (`RawValue`) with only the `label` extracted and are
+  hydrated on demand; `DrawingFile::save` freezes in-memory snapshots to compact raw JSON and
+  streams through `BufWriter` to a temp file + rename; `Drawing::apply` tracks `known_aliases` in a
+  `HashSet` instead of cloning the alias map, and `cadrs run` saves the drawing once at the end
+  (and once on error) instead of after every command; `history.log` uses `SnapshotStack::labels()`.
+  The `.cad.json` on-disk format is unchanged (old files open as before).
+
+#### Performance (release, same machine, 1 thread → all 16 threads)
+
+| Drawing | Frame build | RGB raster (ss×1) | RGB raster (ss×2) |
+|---------|-------------|-------------------|-------------------|
+| `fresh` — 1316 entities, 1200×800 | 9.4 → 11.3 ms | — | 79.8 → 32.2 ms |
+| `engine_design` — 2009 entities, 1600×1200 | 48.1 → 30.5 ms | 105.6 → 24.6 ms | 196.1 → 64.0 ms |
+| `pcb_hdi` — 6989 entities, 3000×3000 | 70.6 → 61.8 ms | 367 → 100.7 ms | 852 → 374.2 ms |
+
+---
+
+### Documentation positioning update
+
+#### Changed
 
 - **Docs repositioned around "a 2D CAD library written in Rust"** — README (EN/ZH), `docs/CLI.md`,
   `AGENTS.md`, `docs/USAGE.md`, `Cargo.toml` description and the crate-level rustdoc now present
@@ -20,9 +97,9 @@ Cadrs uses a date-based version (`YYYY.M.DD`): `2026.0.1226` is the 2026-12-26 r
 
 ---
 
-## [Unreleased] — High-density PCB & HDI drafting depth
+### High-density PCB & HDI drafting depth
 
-### Added
+#### Added
 
 - **Five PCB semantic ops** (op catalog now **72 ops**; `src/app/ops.rs`, `src/app/catalog.rs`,
   `src/bin/cadrs/main.rs`, `src/bin/cadrs/exec.rs`, `tests/pcb_ops.rs` — 8 integration tests; each
@@ -52,7 +129,7 @@ Cadrs uses a date-based version (`YYYY.M.DD`): `2026.0.1226` is the 2026-12-26 r
   DRC card, 28:1 stack-up section (11 layers, 1.000 mm), material table, BOM, fabrication notes and
   title block. Renders to `docs/images/showcase-pcb-10k.png` (+ 1800² preview).
 
-### Changed
+#### Changed
 
 - **Rendering**: circle tessellation is now device-space adaptive (12–72 segments depending on the
   on-screen radius, so pad/via drill circles stay smooth at 10k while tiny circles cost fewer
@@ -65,9 +142,9 @@ Cadrs uses a date-based version (`YYYY.M.DD`): `2026.0.1226` is the 2026-12-26 r
 
 ---
 
-## [Unreleased] — Architectural & power-machinery drafting depth
+### Architectural & power-machinery drafting depth
 
-### Added
+#### Added
 
 - **Six architectural annotation ops** (op catalog now **67 ops**; `src/app/ops.rs`, `src/app/catalog.rs`,
   `src/bin/cadrs/main.rs`, `src/bin/cadrs/exec.rs`, `tests/arch_ops.rs` — 7 integration tests):
@@ -102,9 +179,9 @@ Cadrs uses a date-based version (`YYYY.M.DD`): `2026.0.1226` is the 2026-12-26 r
 
 ---
 
-## [Unreleased] — Mechanical drafting depth
+### Mechanical drafting depth
 
-### Added
+#### Added
 
 - **True lowercase + engineering symbols in the built-in stroke font** (`src/dimension/strokes.rs`):
   the glyph table no longer folds a–z onto A–Z — every lowercase letter has its own vector glyph, and
@@ -148,12 +225,12 @@ Cadrs uses a date-based version (`YYYY.M.DD`): `2026.0.1226` is the 2026-12-26 r
   `docs/images/showcase-reducer-assembly-preview.png` (1800 px, `--supersample 2`).
 - `tests/mech_ops.rs` covers all five ops plus lowercase/symbol stroke rendering.
 
-### Fixed
+#### Fixed
 
 - **CLI debug-build stack overflow** — clap's large debug command definition could overflow the main
   thread stack before parsing; `src/bin/cadrs/main.rs` now runs `run_cli()` on a 16 MB stack thread.
 
-### Changed
+#### Changed
 
 - `README.md`, `README.zh-CN.md`, `docs/CLI.md`, `docs/USAGE.md` and `AGENTS.md` updated for the
   60-op catalog, the five new `draw` subcommands, lowercase/symbol stroke-font support and the

@@ -19,6 +19,10 @@ pub mod tessellation;
 /// 供应用直接消费的一份屏幕空间图元列表，可同源输出 JSON / SVG / 位图 / `Renderer::paint`。
 pub mod frame;
 
+/// 视觉验证用的光栅/终端预览供上层直接调用：`Frame` 换成可导出的位图或 ANSI 文本预览；
+/// 实时预览（ANSI 帧 / 实时 SVG 查看页）见 `crate::preview`。
+pub mod terminal;
+
 /// 基于 wgpu 的 GPU 渲染后端，仅在启用 `gpu` feature 时参与编译。
 #[cfg(feature = "gpu")]
 pub mod gpu_renderer;
@@ -28,6 +32,7 @@ pub use renderer::{Renderer, RenderStyle, LinePattern, RenderBuffer, RenderQueue
 pub use software_renderer::{SoftwareRenderer, SVGRenderer};
 pub use render_backend::{RenderBackend, BackendType, BackendCapabilities, RenderingContext};
 pub use frame::{Frame, FrameOptions, Primitive, PrimitiveRole, MarkerKind, SnapMarker, MarkerShape, build_frame, grip_points, marker_shapes};
+pub use terminal::{frame_to_ansi, render_to_ansi, rgb_to_ansi, TerminalOptions};
 
 #[cfg(feature = "gpu")]
 pub use gpu_renderer::WGPURenderer;

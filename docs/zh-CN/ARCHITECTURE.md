@@ -470,6 +470,15 @@ flowchart TB
 
 > 注意：`render::SoftwareRenderer` 与 `render::render_backend::SoftwareRenderer`、`render::SVGRenderer`（在 `software_renderer` 与 `render_backend` 中各有一份）是彼此独立的同名类型；`render::SVGRenderer` 与 `render::svg_renderer::SVGRendererImpl` 也不是同一个类型。使用前请确认 `use` 路径。
 
+### 显示列表、实时预览与并行渲染
+
+- **帧构建（`render::frame`）**：`build_frame(&doc, &FrameOptions)` 生成 `Frame`（屏幕空间的 `Stroke` / `Fill` / `Marker` 图元，按绘制顺序）。`build_frame_with_bbox(&doc, &opts, Some((min, max)))` 复用已算好的 `document_bbox`，CLI `render` / `frame`、`cadrs::preview` 与 `io::raster::export_with` 都走这条路径。
+- **光栅化（`io::raster`）**：`rasterize_frame_rgb(&frame, &RasterOptions)` 返回原始 RGB `(Vec<u8>, w, h)`，`rasterize_frame` 再编码为 PNG / JPEG / WebP / BMP。描边按线段胶囊带逐行（竖线逐列）求区间，复杂度 O(长度 × 线宽)；填充使用带 holes 的奇偶扫描转换。PNG 导出先按超采样尺寸光栅化再逐行下采样。
+- **实时预览接口（`cadrs::preview`，仅库 API）**：CLI 不提供实时预览命令。`render_ansi(&file, cols, rows, &PreviewOptions)` 返回一帧 ANSI 文本，`render_svg(&file, width, height, &PreviewOptions)` 返回矢量 SVG 字符串，`live_viewer_html` / `write_live_viewer_html` 生成自动刷新的 `.html` 查看页，`open_in_browser` 调用系统默认浏览器打开。`LiveSvgWatcher::poll` 轮询图纸文件指纹（mtime + 长度），变化时重新打开并渲染，原子写入 SVG（`.tmp` → 重命名），首次成功同时写出同名 `.html` 查看页（定时刷新 SVG，支持缩放/平移/复位）；`LiveSvgWatcher::run` 是带错误去重的阻塞循环。`LiveFrame` 携带 `drawing_path`、`svg_path`、`html_path`、`width`、`height`、`entities`、`svg_bytes`、`render_ms`、`html_written`、`frame_index`。
+- **终端编码（`render::terminal`）**：`cadrs::preview::render_ansi` 底层的编码器。`frame_to_ansi(&frame, &TerminalOptions)` 以 `cols × (rows × 2)` 像素光栅化，每格用 `▀` 编码（前景 = 上像素、背景 = 下像素），真彩 24-bit SGR，`truecolor = false` 降级为 256 色；`render_to_ansi` 内部调用 `build_frame`；`rgb_to_ansi` 直接编码已有 RGB。
+- **并行执行（`performance::parallel`）**：`ParallelBatcher` 使用 `std::thread::scope` 启动真实工作线程，`AtomicUsize` 游标动态领取分块，`Mutex<Option<R>>` 按输入下标回填结果，因此顺序与单线程一致。`num_threads()` 读取 `CADRS_THREADS`（`1` = 顺序），否则取 `available_parallelism()`。并行位置：`build_frame` 逐实体图元提取（实体 ≥ 48）、`document_bbox` 分块归并（≥ 64 实体）、`rasterize_frame_rgb` 水平分条（超采样像素 ≥ 120 000 且图元 ≥ 8）以及下采样逐行并行（输出像素 ≥ 100 000）。所有并行路径写入互不相交的行/槽位并按输入顺序合并，结果与单线程逐字节一致（有专门单测覆盖）。
+- **惰性撤销快照（`app::state::SnapshotStack`）**：从磁盘读入的 `cli.undo` / `cli.redo` 快照以 `RawValue` 形式保留，只提取 `label`，直到真正 undo/redo 时才解析；`DrawingFile::save` 把内存快照冻结为紧凑原始 JSON，通过 `BufWriter` 写入临时文件后原子替换。
+
 ## 7. 数据交换（I/O）拓扑
 
 `io` 模块由三层组成：**格式直接函数**（最快、返回 `Result<_, String>` 或直接 `String`）、**格式专用类型**（实现 `Importer` / `Exporter` trait）、**注册表分派**。
@@ -655,7 +664,7 @@ flowchart LR
 | `io` | `io/mod.rs`、`io.rs`、`dxf.rs`、`svg.rs`、`eps.rs`、`pdf.rs`、`wmf.rs`、`raster.rs`、`dwg.rs`、`iges.rs`、`step.rs`、`iges_exporter.rs`、`step_exporter.rs`、`importer.rs`、`importer_impl.rs`、`exporter.rs`、`exporter_impl.rs` |
 | `math` | `math/mod.rs`、`vector.rs`、`matrix.rs`、`matrix4.rs`、`transformation.rs` |
 | `performance` | `performance/mod.rs`、`memory.rs`、`parallel.rs` |
-| `render` | `render/mod.rs`、`viewport.rs`、`renderer.rs`、`software_renderer.rs`、`svg_renderer.rs`、`render_backend.rs`、`tessellation.rs`、`gpu_renderer.rs`（`gpu` 特性） |
+| `render` | `render/mod.rs`、`viewport.rs`、`renderer.rs`、`software_renderer.rs`、`svg_renderer.rs`、`render_backend.rs`、`tessellation.rs`、`frame.rs`、`terminal.rs`、`gpu_renderer.rs`（`gpu` 特性） |
 | `selection` / `snap` / `spatial` / `text` | 各自目录下的 `mod.rs` 与实现文件 |
 
 ## 12. 扩展指南

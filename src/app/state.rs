@@ -6,9 +6,13 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::{SeqAccess, Visitor};
+use serde::ser::SerializeSeq;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::value::RawValue;
 
 use crate::data_structure::{Document, ObjectId, Units};
 use crate::render::viewport::{ViewRect, Viewport};
@@ -142,6 +146,174 @@ pub struct Snapshot {
     pub next_alias: u64,
 }
 
+/// 撤销/重做栈中的一个槽位。
+///
+/// 打开文件时历史快照以原始 JSON 文本惰性保存（`Raw`），不会把每份历史文档都反序列化成
+/// 对象树；只有真正执行撤销/重做或读取快照内容时才解析成 [`Snapshot`]。保存时 `Raw`
+/// 槽位原样写回，无需重新序列化。
+#[derive(Debug, Clone)]
+enum SnapshotSlot {
+    /// 已解析的内存快照（本次会话中新产生的）。
+    Ready(Box<Snapshot>),
+    /// 惰性槽位：标签（用于历史日志）+ 文件中的原始 JSON 对象文本。
+    Raw { label: String, raw: Box<RawValue> },
+}
+
+impl SnapshotSlot {
+    fn label(&self) -> &str {
+        match self {
+            SnapshotSlot::Ready(s) => s.label.as_str(),
+            SnapshotSlot::Raw { label, .. } => label.as_str(),
+        }
+    }
+
+    /// 把惰性槽位解析为完整快照；解析失败返回 `None`（保留原槽位）。
+    fn hydrate(&mut self) -> Option<&mut Snapshot> {
+        if let SnapshotSlot::Raw { raw, .. } = self {
+            let parsed: Snapshot = serde_json::from_str(raw.get()).ok()?;
+            *self = SnapshotSlot::Ready(Box::new(parsed));
+        }
+        match self {
+            SnapshotSlot::Ready(s) => Some(s),
+            SnapshotSlot::Raw { .. } => None,
+        }
+    }
+}
+
+/// 从快照对象的原始 JSON 文本中提取 `label`（序列化时 `label` 是第一个字段，直接读取；
+/// 字段顺序不同的手写文件回退为完整解析）。
+fn snapshot_label_of(raw: &str) -> String {
+    let t = raw.trim_start();
+    if let Some(rest) = t.strip_prefix('{') {
+        if let Some(rest) = rest.trim_start().strip_prefix("\"label\"") {
+            if let Some(v) = rest.trim_start().strip_prefix(':') {
+                if let Some(Ok(s)) = serde_json::Deserializer::from_str(v.trim_start()).into_iter::<String>().next() {
+                    return s;
+                }
+            }
+        }
+    }
+    serde_json::from_str::<Snapshot>(raw).map(|s| s.label).unwrap_or_else(|_| "snapshot".to_string())
+}
+
+/// 撤销/重做快照栈。
+///
+/// 行为与 `Vec<Snapshot>` 兼容（`len` / `is_empty` / `push` / `pop` / `clear` / `iter` 等），
+/// 但额外支持**惰性快照**：从 `.cadr` / `.cad.json` 打开的历史快照只在需要时解析，
+/// 保存时原样写回。这样单条绘制命令的开销不再随撤销栈深度线性增长。
+#[derive(Debug, Clone, Default)]
+pub struct SnapshotStack {
+    slots: Vec<SnapshotSlot>,
+}
+
+impl SnapshotStack {
+    /// 新建空栈。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 快照数量。
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// 是否为空。
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    /// 压入一个已解析的快照。
+    pub fn push(&mut self, snap: Snapshot) {
+        self.slots.push(SnapshotSlot::Ready(Box::new(snap)));
+    }
+
+    /// 弹出栈顶快照（惰性快照在此时解析）；栈空或快照损坏时返回 `None`。
+    pub fn pop(&mut self) -> Option<Snapshot> {
+        match self.slots.pop()? {
+            SnapshotSlot::Ready(s) => Some(*s),
+            SnapshotSlot::Raw { raw, .. } => serde_json::from_str::<Snapshot>(raw.get()).ok(),
+        }
+    }
+
+    /// 清空栈。
+    pub fn clear(&mut self) {
+        self.slots.clear();
+    }
+
+    /// 丢弃最旧的 `n` 个快照（撤销深度超过上限时使用）。
+    pub fn drop_oldest(&mut self, n: usize) {
+        let n = n.min(self.slots.len());
+        self.slots.drain(0..n);
+    }
+
+    /// 栈顶快照的可变引用（必要时解析）。
+    pub fn last_mut(&mut self) -> Option<&mut Snapshot> {
+        self.slots.last_mut()?.hydrate()
+    }
+
+    /// 所有快照的标签（不触发惰性解析）。
+    pub fn labels(&self) -> Vec<&str> {
+        self.slots.iter().map(|s| s.label()).collect()
+    }
+
+    /// 依次返回所有快照（必要时把惰性快照解析为完整 [`Snapshot`]）。
+    pub fn iter(&mut self) -> impl Iterator<Item = &Snapshot> + '_ {
+        for s in &mut self.slots {
+            let _ = s.hydrate();
+        }
+        self.slots.iter().filter_map(|s| match s {
+            SnapshotSlot::Ready(x) => Some(&**x),
+            SnapshotSlot::Raw { .. } => None,
+        })
+    }
+
+    /// 把内存中的完整快照压缩为紧凑原始 JSON：释放整份文档克隆，写盘时直接拼接文本。
+    pub fn freeze(&mut self) {
+        for slot in &mut self.slots {
+            if let SnapshotSlot::Ready(snap) = slot {
+                if let Ok(raw) = serde_json::value::to_raw_value(&**snap) {
+                    let label = snap.label.clone();
+                    *slot = SnapshotSlot::Raw { label, raw };
+                }
+            }
+        }
+    }
+}
+
+impl Serialize for SnapshotStack {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.slots.len()))?;
+        for slot in &self.slots {
+            match slot {
+                SnapshotSlot::Ready(snap) => seq.serialize_element(&**snap)?,
+                SnapshotSlot::Raw { raw, .. } => seq.serialize_element(&**raw)?,
+            }
+        }
+        seq.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for SnapshotStack {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StackVisitor;
+        impl<'de> Visitor<'de> for StackVisitor {
+            type Value = SnapshotStack;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("快照数组")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut slots: Vec<SnapshotSlot> = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(raw) = seq.next_element::<Box<RawValue>>()? {
+                    let label = snapshot_label_of(raw.get());
+                    slots.push(SnapshotSlot::Raw { label, raw });
+                }
+                Ok(SnapshotStack { slots })
+            }
+        }
+        deserializer.deserialize_seq(StackVisitor)
+    }
+}
+
 /// `.cad.json` 的 `cli` 段：别名、当前图层、视图、约束与撤销/重做栈。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CliState {
@@ -162,10 +334,10 @@ pub struct CliState {
     pub constraints: Vec<ConstraintRecord>,
     /// 撤销栈（栈顶为最近一次修改前的快照）。
     #[serde(default)]
-    pub undo: Vec<Snapshot>,
+    pub undo: SnapshotStack,
     /// 重做栈。
     #[serde(default)]
-    pub redo: Vec<Snapshot>,
+    pub redo: SnapshotStack,
 }
 
 impl Default for CliState {
@@ -176,8 +348,8 @@ impl Default for CliState {
             current_layer: default_layer(),
             view: ViewState::default(),
             constraints: Vec::new(),
-            undo: Vec::new(),
-            redo: Vec::new(),
+            undo: SnapshotStack::new(),
+            redo: SnapshotStack::new(),
         }
     }
 }
@@ -242,10 +414,13 @@ impl DrawingFile {
     }
 
     /// 原子保存到指定路径（同目录临时文件写完后重命名覆盖），并更新 `self.path`。
+    ///
+    /// 直接借用 `doc` / `cli` 流式序列化到临时文件（不再整份克隆文档），并把尚未落盘的
+    /// 完整快照压缩为紧凑原始 JSON——写盘只需拼接已有快照文本，速度显著提升。
     pub fn save(&mut self, path: impl AsRef<Path>) -> AppResult<()> {
         let path = path.as_ref();
-        let wire = DrawingWire { format: FORMAT.to_string(), document: self.doc.clone(), cli: self.cli.clone() };
-        let json = serde_json::to_string_pretty(&wire).map_err(|e| AppError::io(format!("序列化失败: {e}")))?;
+        self.cli.undo.freeze();
+        self.cli.redo.freeze();
         if let Some(dir) = path.parent() {
             if !dir.as_os_str().is_empty() && !dir.exists() {
                 fs::create_dir_all(dir).map_err(|e| AppError::io(format!("无法创建目录 {}: {e}", dir.display())))?;
@@ -260,7 +435,24 @@ impl DrawingFile {
             Some(dir) if !dir.as_os_str().is_empty() => dir.join(tmp_name),
             _ => PathBuf::from(tmp_name),
         };
-        fs::write(&tmp, json.as_bytes()).map_err(|e| AppError::io(format!("无法写入 {}: {e}", tmp.display())))?;
+        #[derive(Serialize)]
+        struct DrawingWireRef<'a> {
+            format: &'a str,
+            document: &'a Document,
+            cli: &'a CliState,
+        }
+        let write_res = (|| -> AppResult<()> {
+            let file = fs::File::create(&tmp).map_err(|e| AppError::io(format!("无法写入 {}: {e}", tmp.display())))?;
+            let mut writer = BufWriter::with_capacity(256 * 1024, file);
+            let wire = DrawingWireRef { format: FORMAT, document: &self.doc, cli: &self.cli };
+            serde_json::to_writer_pretty(&mut writer, &wire).map_err(|e| AppError::io(format!("序列化失败: {e}")))?;
+            writer.flush().map_err(|e| AppError::io(format!("无法写入 {}: {e}", tmp.display())))?;
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
         fs::rename(&tmp, path).map_err(|e| {
             let _ = fs::remove_file(&tmp);
             AppError::io(format!("无法保存 {}: {e}", path.display()))
@@ -443,10 +635,15 @@ impl DrawingFile {
 
     /// 恢复到快照（只恢复文档、别名、约束、当前图层、别名计数；不影响视图与撤销栈）。
     pub fn restore(&mut self, snap: &Snapshot) {
-        self.doc = snap.document.clone();
-        self.cli.aliases = snap.aliases.clone();
-        self.cli.constraints = snap.constraints.clone();
-        self.cli.current_layer = snap.current_layer.clone();
+        self.restore_owned(snap.clone());
+    }
+
+    /// 移动语义版本的 [`DrawingFile::restore`]：直接接管快照所有权，不再深拷贝整份文档。
+    fn restore_owned(&mut self, snap: Snapshot) {
+        self.doc = snap.document;
+        self.cli.aliases = snap.aliases;
+        self.cli.constraints = snap.constraints;
+        self.cli.current_layer = snap.current_layer;
         self.cli.next_alias = snap.next_alias;
     }
 
@@ -458,27 +655,57 @@ impl DrawingFile {
         self.cli.undo.push(snap);
         if self.cli.undo.len() > MAX_UNDO {
             let overflow = self.cli.undo.len() - MAX_UNDO;
-            self.cli.undo.drain(0..overflow);
+            self.cli.undo.drop_oldest(overflow);
         }
         self.cli.redo.clear();
     }
 
-    /// 在修改前调用：把当前状态压入撤销栈并清空重做栈。
+    /// 在修改前调用：把当前状态压入撤销栈并清空重做栈，返回快照副本（供调用方回滚）。
     pub fn checkpoint(&mut self, label: &str) -> Snapshot {
         let snap = self.capture(label);
         self.cli.undo.push(snap.clone());
         if self.cli.undo.len() > MAX_UNDO {
             let overflow = self.cli.undo.len() - MAX_UNDO;
-            self.cli.undo.drain(0..overflow);
+            self.cli.undo.drop_oldest(overflow);
         }
         self.cli.redo.clear();
         snap
+    }
+
+    /// 在修改前压入当前状态快照，但不返回副本（省去一次整份文档克隆）。
+    ///
+    /// 修改失败时用 [`DrawingFile::rollback_checkpoint`] 回滚；成功时用
+    /// [`DrawingFile::commit_last_undo`] 刷新标签。
+    pub fn push_checkpoint(&mut self, label: &str) {
+        let snap = self.capture(label);
+        self.cli.undo.push(snap);
+        if self.cli.undo.len() > MAX_UNDO {
+            let overflow = self.cli.undo.len() - MAX_UNDO;
+            self.cli.undo.drop_oldest(overflow);
+        }
+        self.cli.redo.clear();
+    }
+
+    /// 回滚最近一次 [`DrawingFile::push_checkpoint`]：弹出栈顶快照并恢复文档状态。
+    pub fn rollback_checkpoint(&mut self) -> bool {
+        match self.cli.undo.pop() {
+            Some(prev) => {
+                self.restore_owned(prev);
+                true
+            }
+            None => false,
+        }
     }
 
     /// 提交一次已成功的修改：用修改前捕获的 `before` 更新撤销栈（标签为 `label`），清空重做栈。
     pub fn commit_undo(&mut self, before: Snapshot, label: &str) {
         let _ = before;
         // checkpoint 已经把快照压栈；这里仅刷新最近一条的标签
+        self.commit_last_undo(label);
+    }
+
+    /// 刷新撤销栈栈顶记录的标签（[`DrawingFile::push_checkpoint`] 成功后调用）。
+    pub fn commit_last_undo(&mut self, label: &str) {
         if let Some(last) = self.cli.undo.last_mut() {
             last.label = label.to_string();
         }
@@ -491,7 +718,7 @@ impl DrawingFile {
             let Some(prev) = self.cli.undo.pop() else { break };
             let cur = self.capture(&prev.label);
             self.cli.redo.push(cur);
-            self.restore(&prev);
+            self.restore_owned(prev);
             done += 1;
         }
         done
@@ -506,9 +733,9 @@ impl DrawingFile {
             self.cli.undo.push(cur);
             if self.cli.undo.len() > MAX_UNDO {
                 let overflow = self.cli.undo.len() - MAX_UNDO;
-                self.cli.undo.drain(0..overflow);
+                self.cli.undo.drop_oldest(overflow);
             }
-            self.restore(&next);
+            self.restore_owned(next);
             done += 1;
         }
         done
@@ -592,5 +819,66 @@ mod tests {
         let fit = ViewState::fit_bbox(0.0, 0.0, 100.0, 100.0, 800.0, 600.0, 0.1);
         assert_eq!(fit.center, [50.0, 50.0]);
         assert!((fit.scale - 600.0 / 120.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_lazy_snapshots_survive_save_reopen_undo_redo() {
+        let dir = std::env::temp_dir().join(format!("cadrs_lazy_test_{}", std::process::id()));
+        let path = dir.join("lazy.cad.json");
+        let mut f = DrawingFile::new("lazy", Units::Millimeters);
+        for i in 0..3 {
+            f.checkpoint(&format!("draw.line {i}"));
+            f.doc.add_entity(make_line(Point::new2d(i as f64, 0.0), Point::new2d(i as f64, 1.0)));
+        }
+        let expected_labels = vec!["draw.line 0", "draw.line 1", "draw.line 2"];
+        assert_eq!(f.cli.undo.labels(), expected_labels);
+        assert_eq!(f.cli.undo.iter().count(), 3);
+        f.save(&path).unwrap();
+        // 保存后内存中的撤销槽位被压缩为惰性原始 JSON，但标签仍可直接读取
+        assert_eq!(f.cli.undo.labels(), expected_labels);
+        // 磁盘上仍是「对象数组」格式（兼容旧版读取器），且 label 字段排在首位
+        let text = std::fs::read_to_string(&path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["cli"]["undo"][2]["label"], "draw.line 2");
+        assert!(v["cli"]["undo"][2]["document"].is_object());
+        // 重新打开：历史快照惰性保留，撤销/重做依赖时才解析
+        let mut reopened = DrawingFile::open(&path).unwrap();
+        assert_eq!(reopened.cli.undo.labels(), expected_labels);
+        assert_eq!(reopened.doc.entity_count(), 3);
+        assert_eq!(reopened.undo(1), 1);
+        assert_eq!(reopened.doc.entity_count(), 2);
+        assert_eq!(reopened.cli.redo.labels(), vec!["draw.line 2"]);
+        assert_eq!(reopened.redo(1), 1);
+        assert_eq!(reopened.doc.entity_count(), 3);
+        reopened.save(&path).unwrap();
+        let again = DrawingFile::open(&path).unwrap();
+        assert_eq!(again.cli.undo.labels(), expected_labels);
+        assert!(again.cli.redo.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_snapshot_label_extraction_both_key_orders() {
+        let snap = Snapshot {
+            label: "apply 5 ops".to_string(),
+            document: Document::new("t".into()),
+            aliases: BTreeMap::new(),
+            constraints: Vec::new(),
+            current_layer: default_layer(),
+            next_alias: 1,
+        };
+        // 正常序列化：label 在首位 → 快路径
+        let fast = serde_json::to_string(&snap).unwrap();
+        assert!(fast.starts_with('{'));
+        assert_eq!(snapshot_label_of(&fast), "apply 5 ops");
+        // 字段顺序被打乱的旧版/手写文件：回退为完整解析
+        let mut map = serde_json::to_value(&snap).unwrap().as_object().unwrap().clone();
+        let label = map.remove("label").unwrap();
+        map.insert("label".to_string(), label);
+        let slow = serde_json::to_string(&map).unwrap();
+        assert!(!slow.starts_with("{\"label\""));
+        assert_eq!(snapshot_label_of(&slow), "apply 5 ops");
+        // 非法输入不 panic
+        assert_eq!(snapshot_label_of("not json"), "snapshot");
     }
 }

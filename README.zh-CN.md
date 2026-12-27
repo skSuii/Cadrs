@@ -3,7 +3,7 @@
 **用 Rust 语言编写的 2D CAD 库** —— 几何、约束、DXF/SVG/位图 I/O、与后端无关的显示列表、屏幕空间拾取/框选/对象捕捉、C ABI，以及一套 AI Agent 可直接驱动的 JSON CLI。
 
 [![CI](https://github.com/sksuii/cadrs/actions/workflows/ci.yml/badge.svg)](https://github.com/sksuii/cadrs/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-2026.0.1226-blue)
+![version](https://img.shields.io/badge/version-2026.0.1227-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![rust](https://img.shields.io/badge/rust-2021-orange)
 
@@ -180,7 +180,7 @@ Cadrs 让只有 shell 权限的 AI Agent 也能完成起草、编辑、验证与
 
 1. **发现能力** —— `cadrs ops` 返回全部 72 个 op 的 JSON Schema 数组（`name`、`params[{name,type,required,default,unit,example}]`、`returns`）；`cadrs <group> --help` 给出 CLI 标志。
 2. **规划并提交** —— 写一个 ops JSON 批处理，执行 `cadrs apply plan.cad.json ops.json`。批处理是原子的：失败时返回 `error.code`、`error.message`、`error.hint`、`error.op_index`，文件保持不变。
-3. **验证** —— `cadrs doc audit`、`cadrs query list/bbox/measure`，再用 `cadrs render … -o preview.png` 做视觉检查（多模态 Agent 可直接看图），或 `cadrs frame … --pretty` 读取精确屏幕坐标。
+3. **验证** —— `cadrs doc audit`、`cadrs query list/bbox/measure`，再用 `cadrs render … -o preview.png` 做视觉检查（多模态 Agent 可直接看图），或 `-o preview.svg`（矢量清晰版），或 `cadrs frame … --pretty` 读取精确屏幕坐标。编辑时的实时预览不是 CLI 命令，而是库接口 `cadrs::preview`（`render_ansi`、`render_svg`、`LiveSvgWatcher`），供宿主程序把 ANSI 终端或浏览器查看页与图纸保持同步。
 4. **交付** —— `.cad.json` + PNG/SVG 预览 + DXF 导出。
 
 ```text
@@ -300,6 +300,7 @@ flowchart LR
         SOLVE["约束求解器<br/>18 种 · 高斯-牛顿"]
         TESS["render::tessellation<br/>曲线 → 屏幕折线 / 填充"]
         FRAME["render::frame::build_frame<br/>FrameOptions → Frame"]
+        TERM["render::terminal / cadrs::preview<br/>ANSI 帧 · 实时 SVG 查看页（库接口）"]
         INTER["interaction<br/>pick · 框选 · osnap"]
         IO["io<br/>DXF · SVG · 位图 PNG/JPEG/WebP/BMP"]
         FFI["ffi<br/>C ABI cadrs_*"]
@@ -314,6 +315,7 @@ flowchart LR
     DOC --> TESS --> FRAME
     FRAME -- "Primitive::{Stroke, Fill, Marker}" --> UI
     FRAME --> IO
+    FRAME --> TERM
     UI -- "鼠标 · 选择 · 捕捉标记" --> INTER
     INTER --> DOC
     UI -- "编辑 ops" --> OPS
@@ -325,7 +327,9 @@ flowchart LR
 设计要点：
 
 - **一套 op 引擎、三个入口。** CLI、C ABI 与 Rust 调用方执行的都是同一组 `app::exec_op` / `exec_single` / `exec_batch`，作用于 `DrawingFile`；行为、错误码与撤销语义完全一致。
-- **显示列表，与渲染器解耦。** `render::frame` 产出屏幕空间的 `Stroke` / `Fill` / `Marker` 图元，应用可自由选择后端；内置的 SVG 与位图后端消费同一个 `Frame`（`Frame::to_svg`、`Frame::to_raster`），`Frame::paint` 负责桥接既有的立即模式 `Renderer` 实现。
+- **显示列表，与渲染器解耦。** `render::frame` 产出屏幕空间的 `Stroke` / `Fill` / `Marker` 图元，应用可自由选择后端；内置的 SVG 与位图后端消费同一个 `Frame`（`Frame::to_svg`、`Frame::to_raster`），`render::terminal` 把同一条光栅管线编码为 ANSI 真彩色半块字符，`Frame::paint` 负责桥接既有的立即模式 `Renderer` 实现。实时预览不是 CLI 命令，而是公开库接口 `cadrs::preview`：`render_ansi` / `render_svg` 按需渲染一帧，`LiveSvgWatcher` 轮询图纸文件、原子改写矢量 SVG 并通过自动刷新的 `.html` 查看页展示（滚轮缩放、拖拽平移、双击复位）。
+- **多线程渲染，结果确定。** 建帧（实体 ≥ 48）、包围盒（≥ 64 实体）、水平分条光栅化与逐行下采样默认用满全部核心（`std::thread::scope`，无额外依赖）；`CADRS_THREADS=N` 可限定线程数，`1` 与 `N` 线程输出逐字节一致。
+- **持久化开销与历史深度解耦。** `.cad.json` 中的撤销/重做快照以紧凑原始 JSON 惰性保存：打开图纸不解析历史，单条命令只重新序列化当前文档，撤销/重做时才按需解析。
 - **工程级图元细分。** `render::tessellation` 把曲线细分成折线与填充，把图案填充的平行线族按实体边界（偶奇规则，天然支持孔洞）裁剪，展开标注的实心箭头与文字轮廓，并让非拉丁字形走 `text::outline_font`；位图后端用覆盖率缓冲累加描边，接头与虚线抗锯齿且不重复叠色。
 - **交互与渲染同行。** `interaction` 复用生成 `Frame` 的同一个 `Viewport`，点选、框选与对象捕捉和用户看到的像素严格一致。
 - **默认原子。** 批处理在一个事务中执行、失败完整回滚；文件写入使用临时文件 + 重命名；只读 op 不进入撤销栈。
@@ -343,7 +347,7 @@ flowchart LR
 | [AGENTS.md](AGENTS.md) | AI Agent 操作手册：黄金规则、能力发现、循环、实战配方、错误码手册、提示词模板、已知限制 |
 | [API.md](API.md) | 逐模块公开 API 参考（[中文](docs/zh-CN/API.md)） |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层架构与 Mermaid 拓扑图（[中文](docs/zh-CN/ARCHITECTURE.md)） |
-| [CHANGELOG.md](CHANGELOG.md) | 版本说明 —— `2026.0.1226` 及更早历史 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本说明 —— `2026.0.1227` 及更早历史 |
 | `cadrs --help` / `cadrs ops` | 运行时自省参考（永远与二进制同步） |
 
 ---

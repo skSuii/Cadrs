@@ -15,4 +15,4 @@ pub use error::{
     E_UNKNOWN_OP, E_UNSUPPORTED, E_USAGE,
 };
 pub use ops::{exec_batch, exec_op, exec_single, parse_ops_value, resolve_viewport, text_size_report, units_name, CONSTRAINT_KINDS};
-pub use state::{CliState, ConstraintRecord, DrawingFile, Snapshot, ViewState, FORMAT, MAX_UNDO};
+pub use state::{CliState, ConstraintRecord, DrawingFile, Snapshot, SnapshotStack, ViewState, FORMAT, MAX_UNDO};
